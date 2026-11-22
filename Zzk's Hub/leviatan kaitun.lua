@@ -1,3 +1,6 @@
+-- Zzk's Hub | Leviatan Kaitun - adaptacao por BielZzk.
+-- Base do script: Kismile / RJR Hub. Interface: Fluent por dawid (MIT).
+-- Bibliotecas hospedadas em Zzk's Hub/dependencias neste repositorio.
 if _G.AutoLeviathanFull_Loaded then
     local env = (getgenv and getgenv()) or _G
     if not env.ForceReload then
@@ -141,7 +144,7 @@ T, ModeDisplay = (function()
         ["notify.mode.follower"] = { en = "Follower mode: pick who to follow. The captain handles the hunt settings.", es = "Modo seguidor: elige a quién seguir. Los ajustes de caza los lleva el Capitán.", zh = "跟随模式：选择要跟随的玩家，狩猎设置由开船的队长负责。", th = "โหมดผู้ตาม: เลือกคนที่จะตาม ส่วนการตั้งค่าการล่าให้กัปตันจัดการ" },
         ["notify.players.refreshed"] = { en = "Player list updated.", es = "Lista de jugadores actualizada.", zh = "玩家列表已更新。", th = "อัปเดตรายชื่อผู้เล่นแล้ว" },
         ["notify.ready"] = { en = "Auto Leviathan ready", es = "Leviathan automático listo", zh = "全自动利维坦已就绪", th = "Auto Leviathan พร้อมใช้งาน" },
-        ["notify.title"] = { en = "RJR Hub Notify", es = "RJR Hub | Aviso", zh = "RJR Hub 通知", th = "แจ้งเตือน RJR Hub" },
+        ["notify.title"] = { en = "Zzk's Hub Notify", es = "Zzk's Hub | Aviso", zh = "Zzk's Hub 通知", th = "แจ้งเตือน Zzk's Hub" },
         ["notstarted"] = { en = "Off", es = "Desactivado", zh = "未开启", th = "ปิด" },
         ["player.tween.speed"] = { en = "Player Move Speed", es = "Velocidad de desplazamiento", zh = "人物移动速度", th = "ความเร็วเคลื่อนที่ของผู้เล่น" },
         ["refresh.btn"] = { en = "Refresh Player List", es = "Actualizar lista de jugadores", zh = "刷新玩家列表", th = "รีเฟรชรายชื่อผู้เล่น" },
@@ -7382,9 +7385,9 @@ do
         _G.Mode = "Seguidor"
     end
 end
-local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
-local SaveManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/dawid-scripts/Fluent/master/Addons/SaveManager.lua"))()
-local InterfaceManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/dawid-scripts/Fluent/master/Addons/InterfaceManager.lua"))()
+local Fluent = loadstring(game:HttpGet("https://raw.githubusercontent.com/BielZzx9/pdn-o/main/Zzk%27s%20Hub/dependencias/main.lua"))()
+local SaveManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/BielZzx9/pdn-o/main/Zzk%27s%20Hub/dependencias/SaveManager.lua"))()
+local InterfaceManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/BielZzx9/pdn-o/main/Zzk%27s%20Hub/dependencias/InterfaceManager.lua"))()
 local LANGUAGE_LABELS = _G.RJR_LanguageLabels or { "English", "Español", "中文" }
 local function NormalizeLanguage(value)
     local norm = _G.RJR_NormalizeLanguage
@@ -7395,12 +7398,12 @@ local function NormalizeLanguage(value)
 end
 _G.Language = NormalizeLanguage(_G.Language) or "English"
 local Window = Fluent:CreateWindow({
-    Title = "RJR Hub | Auto Leviathan",
-    SubTitle = "by Kismile",
+    Title = "Zzk's Hub | Leviatan Kaitun",
+    SubTitle = "by BielZzk | base: Kismile",
     TabWidth = 160,
     Size = UDim2.fromOffset(606, 503),
     Acrylic = false,
-    Theme = "Dark",
+    Theme = "Amethyst",
     MinimizeKey = Enum.KeyCode.G,
 })
 local InputService = game:GetService("UserInputService")
@@ -10540,7 +10543,7 @@ do
         Ball.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
         Ball.BackgroundTransparency = 0.05
         Ball.AutoButtonColor = false
-        Ball.Text = "RJR"
+        Ball.Text = "ZZK"
         Ball.Font = Enum.Font.GothamBold
         Ball.TextSize = 15
         Ball.TextColor3 = Color3.fromRGB(240, 240, 245)
@@ -10550,7 +10553,7 @@ do
         Corner.Parent = Ball
         local Stroke = Instance.new("UIStroke")
         Stroke.Thickness = 1.5
-        Stroke.Color = Color3.fromRGB(96, 205, 255)
+        Stroke.Color = Color3.fromRGB(157, 110, 255)
         Stroke.Transparency = 0.2
         Stroke.Parent = Ball
         local parentOk = pcall(function()
@@ -10565,7 +10568,7 @@ do
         end
         local function SyncBall()
             if IsMenuOpen() then
-                Stroke.Color = Color3.fromRGB(96, 205, 255)
+                Stroke.Color = Color3.fromRGB(157, 110, 255)
                 Stroke.Transparency = 0.15
                 Ball.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
                 Ball.TextColor3 = Color3.fromRGB(240, 240, 245)

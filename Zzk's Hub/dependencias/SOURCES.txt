@@ -1,0 +1,20 @@
+Zzk's Hub - dependencias da interface
+
+Projeto original: https://github.com/dawid-scripts/Fluent
+Autor original: dawid
+Licenca original: MIT (consulte LICENSE)
+Adaptacao: BielZzk / Zzk's Hub
+
+main.lua: Fluent 1.1.0
+Origem: https://github.com/dawid-scripts/Fluent/releases/download/1.1.0/main.lua
+
+SaveManager.lua
+Origem: https://raw.githubusercontent.com/dawid-scripts/Fluent/master/Addons/SaveManager.lua
+Blob original: aa0f753bf349e06543761f5f26317bbd4c72b383
+
+InterfaceManager.lua
+Origem: https://raw.githubusercontent.com/dawid-scripts/Fluent/master/Addons/InterfaceManager.lua
+Blob original: 7f87f527189011ab154abac4bc4762d897a8f656
+
+As tres bibliotecas sao copias completas, com as adaptacoes descritas nos seus cabecalhos.
+Nenhuma carrega codigo Lua de terceiros pela rede. Imagens e fontes da interface continuam usando assets do Roblox.
