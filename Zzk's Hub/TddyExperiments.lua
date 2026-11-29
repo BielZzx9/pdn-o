@@ -5555,18 +5555,23 @@ Travel = function(arg)
 	end
 end
 
-FruitRemote = game:GetService("ReplicatedStorage").Remotes.CommF_:InvokeServer("GetFruits")
-StoreFruitTable = CloneTable(FruitRemote)
+FruitRemote = {}
+pcall(function()
+	FruitRemote = game:GetService("ReplicatedStorage").Remotes.CommF_:InvokeServer("GetFruits")
+end)
 
-for _, v6 in pairs(StoreFruitTable) do
-	FruitPrice[v6.Name] = v6.Price
+if type(FruitRemote) ~= "table" then
+	FruitRemote = {}
 end
 
+StoreFruitTable = CloneTable(FruitRemote)
+FruitPrice = FruitPrice or {}
+FruitTable = FruitTable or {}
+
 for _, v6 in pairs(StoreFruitTable) do
-	for k, v7 in pairs(v6) do
-		if k == "Name" then
-			table.insert(FruitTable, v7)
-		end
+	if type(v6) == "table" and type(v6.Name) == "string" and v6.Name ~= "" then
+		FruitPrice[v6.Name] = v6.Price
+		table.insert(FruitTable, v6.Name)
 	end
 end
 
