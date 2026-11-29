@@ -12241,4 +12241,30 @@ for _, child in pairs(workspace._WorldOrigin.PlayerSpawns.Pirates:GetChildren())
 	tbl26[child.Name] = 0
 end
 
-error("devirt: value <luasym.LuaFunc object at 0x0000026F71C84A90> in an expression (at 7:270)")
+task.spawn(function()
+	while task.wait(1) do
+		local setting = getgenv().Setting
+		if not (setting and setting.OneClick and setting.OneClick.Enable) then
+			continue
+		end
+		if WorkingFarm and not WorkingFarm:empty() then
+			continue
+		end
+
+		local ok, farm, cond, extra = pcall(fn44)
+		if not ok then
+			warn("fn44:", farm)
+			continue
+		end
+		if farm == "Level" and handlers2 and handlers2.IdleFarming then
+			StatusFarming = "Level"
+			local ok2, err = pcall(handlers2.IdleFarming, "Level", cond, extra)
+			if not ok2 then
+				warn("Level:", err)
+			end
+		elseif farm and handlers2 and handlers2[farm] then
+			StatusFarming = tostring(farm)
+			pcall(handlers2[farm], "OneClick", cond, extra)
+		end
+	end
+end)
