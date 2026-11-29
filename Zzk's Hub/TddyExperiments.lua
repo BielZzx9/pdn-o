@@ -33,17 +33,31 @@ local function fn()
 		end)
 	end
 
-	if not tbl.InventoryController then
-		pcall(function()
-			local controllers = ReplicatedStorage:FindFirstChild("Controllers")
-			local ui = controllers and controllers:FindFirstChild("UI")
-			controllers = ui and ui:FindFirstChild("Inventory") or ReplicatedStorage:FindFirstChild("InventoryController") or controllers and controllers:FindFirstChild("Inventory")
+if not tbl.InventoryController then
+    pcall(function()
+        local rs = game:GetService("ReplicatedStorage")
+        local controllersFolder = rs:FindFirstChild("Controllers")
+        local ui = controllersFolder and controllersFolder:FindFirstChild("UI")
 
-			if controllers and controllers:IsA("ModuleScript") then
-				tbl.InventoryController = rawget(_G, "IC") or require(controllers)
-			end
-		end)
-	end
+        local function asModule(inst)
+            if not inst then return nil end
+            if inst:IsA("ModuleScript") then return inst end
+            if inst:IsA("Folder") or inst:IsA("Model") then
+                return inst:FindFirstChildWhichIsA("ModuleScript", true)
+            end
+            return nil
+        end
+
+        local mod = asModule(ui and ui:FindFirstChild("Inventory"))
+            or asModule(rs:FindFirstChild("InventoryController"))
+            or asModule(controllersFolder and controllersFolder:FindFirstChild("Inventory"))
+
+        if mod then
+            local ic = rawget(_G, "IC")
+            tbl.InventoryController = (typeof(ic) == "table" and ic) or require(mod)
+        end
+    end)
+end
 
 	return tbl
 end
