@@ -1,9 +1,10 @@
--- BielZzk's AutoClick - ataque automatico extraido do ToShiro Hub.
+-- BielZzk's AutoClick - rotinas de ataque portadas do TeddyHub.
 -- Equipe uma arma. Jogadores so entram nos alvos quando a opcao estiver ligada.
 -- Inicia em espera. Raio automatico ajustavel, com padrao de 120 studs.
 -- O botao permite ligar manualmente e desligar. Configuracoes continuam no workspace.
 -- Para remover a janela e encerrar: getgenv().ZzkAutoClick:Stop()
--- Os alcances abaixo sao limites de selecao. O servidor decide quais acertos aceita.
+-- As tres rotinas selecionam alvos a ate 60 studs, como no TeddyHub.
+-- O servidor decide quais acertos aceita.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,7 +18,7 @@ local RegisterAttack = Net and Net:WaitForChild("RE/RegisterAttack", 10)
 local RegisterHit = Net and Net:WaitForChild("RE/RegisterHit", 10)
 
 if not Player or not Net or not RegisterAttack or not RegisterHit then
-    warn("[Zzk] Este jogo nao tem as dependencias de ataque do ToShiro.")
+    warn("[Zzk] Este jogo nao tem as dependencias de ataque do TeddyHub.")
     return
 end
 
@@ -29,11 +30,11 @@ local Settings = {
     Enabled = false,
     ManualEnabled = false,
     AutoDetectDistance = 120,
-    Distance = 100,
+    Distance = 60,
     AttackPlayers = false,
     ValidatedDistance = 60,
     ClickDelay = 0,
-    ValidatedInterval = 0.01,
+    AttackRate = 0.1,
     GuiKey = Enum.KeyCode.F1,
 }
 
@@ -70,7 +71,7 @@ local function loadConfig()
 
     local distance = tonumber(data.Distance)
     if distance and distance == distance and distance ~= math.huge and distance ~= -math.huge then
-        Settings.Distance = math.clamp(math.floor(distance + 0.5), 1, 100)
+        Settings.Distance = math.clamp(math.floor(distance + 0.5), 1, 60)
         Settings.ValidatedDistance = math.min(60, Settings.Distance)
     end
 
@@ -115,11 +116,20 @@ local destroyed = false
 local automaticSuppressed = false
 local validationRemote
 local validationId
-local cloneReference = cloneref or function(instance)
-    return instance
-end
+local attackHeartbeat
+local validationWorker
 
 local function cancelWorkers()
+    if attackHeartbeat then
+        attackHeartbeat:Disconnect()
+        attackHeartbeat = nil
+    end
+    if validationWorker then
+        if coroutine.status(validationWorker) ~= "dead" then
+            pcall(task.cancel, validationWorker)
+        end
+        validationWorker = nil
+    end
     for _, worker in ipairs(workers) do
         if coroutine.status(worker) ~= "dead" then
             pcall(task.cancel, worker)
@@ -178,30 +188,40 @@ local function canTarget(character)
     return Settings.AttackPlayers or Players:GetPlayerFromCharacter(character) == nil
 end
 
--- Primeira rotina do hub: ataque, partes dos alvos e registro validado.
-local function validatedAttack()
+local function attackContext()
     local character = Player.Character
     local root = character and character:FindFirstChild("HumanoidRootPart")
     local tool = character and character:FindFirstChildOfClass("Tool")
-    if not root or not tool then
+    if destroyed or not Settings.Enabled or not root or not tool or not isAlive(character) then
         return
     end
-
-    local weaponType = tool:GetAttribute("WeaponType")
-    if weaponType ~= "Melee" and weaponType ~= "Sword" then
+    local weaponType = tool:GetAttribute("WeaponType") or tool.ToolTip
+    if weaponType == "Gun" or tool.ToolTip == "Gun" then
         return
     end
+    return character, root, tool
+end
 
+local function collectTargets(character, root, allParts, npcsOnly)
     local targets = {}
     for _, folderName in ipairs({ "Enemies", "Characters" }) do
         local folder = workspace:FindFirstChild(folderName)
-        if folder and (folderName ~= "Characters" or Settings.AttackPlayers) then
+        if folder and (folderName ~= "Characters" or (Settings.AttackPlayers and not npcsOnly)) then
             for _, enemy in ipairs(folder:GetChildren()) do
                 local enemyRoot = enemy:FindFirstChild("HumanoidRootPart")
                 if enemy ~= character and enemyRoot and isAlive(enemy) and canTarget(enemy)
-                    and (enemyRoot.Position - root.Position).Magnitude <= Settings.ValidatedDistance then
-                    for _, part in ipairs(enemy:GetChildren()) do
-                        if part:IsA("BasePart") then
+                    and (not npcsOnly or Players:GetPlayerFromCharacter(enemy) == nil)
+                    and (not enemy:GetAttribute("EscapeKey") or environment.DoingEscapeQuest)
+                    and (enemyRoot.Position - root.Position).Magnitude <= math.min(60, Settings.Distance) then
+                    if allParts then
+                        for _, part in ipairs(enemy:GetChildren()) do
+                            if part:IsA("BasePart") then
+                                targets[#targets + 1] = { enemy, part }
+                            end
+                        end
+                    else
+                        local part = npcsOnly and enemyRoot or enemy:FindFirstChild("Head") or enemy.PrimaryPart
+                        if part then
                             targets[#targets + 1] = { enemy, part }
                         end
                     end
@@ -209,85 +229,75 @@ local function validatedAttack()
             end
         end
     end
+    return targets
+end
 
+-- TeddyHub fn31: seed antes do ataque; registro de todas as partes e validacao.
+local function validatedAttack()
+    local character, root, tool = attackContext()
+    if not character then return end
+    local targets = collectTargets(character, root, true)
     if #targets == 0 then
         return
     end
 
-    require(Net):RemoteEvent("RegisterHit", true)
+    local seed = Net:FindFirstChild("seed")
+    if not seed then return end
+    local response = seed:InvokeServer()
+    -- InvokeServer pode ceder a execucao: descarte alvos/equipamento antigos.
+    local currentCharacter, currentRoot, currentTool = attackContext()
+    if currentCharacter ~= character or currentRoot ~= root or currentTool ~= tool then return end
+    targets = collectTargets(character, root, true)
+    if #targets == 0 then return end
     RegisterAttack:FireServer()
-
     local head = targets[1][1]:FindFirstChild("Head")
-    if head and validationRemote and validationId then
-        RegisterHit:FireServer(
-            head,
-            targets,
-            {},
-            tostring(Player.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
-        )
+    if not head then return end
+    RegisterHit:FireServer(head, targets, {})
 
-        cloneReference(validationRemote):FireServer(
+    if validationRemote and validationRemote.Parent and type(validationId) == "number" then
+        validationRemote:FireServer(
             string.gsub("RE/RegisterHit", ".", function(characterByte)
                 return string.char(bit32.bxor(
                     string.byte(characterByte),
                     math.floor(workspace:GetServerTimeNow() / 10 % 10) + 1
                 ))
             end),
-            bit32.bxor(validationId + 909090, Net.seed:InvokeServer() * 2),
+            bit32.bxor(validationId + 909090, response * 2),
             head,
             targets
         )
     end
 end
 
--- Segunda rotina do hub, incluida uma vez: FastAttack com alcance de selecao de 100.
-local function collectHeads(targets, folder)
-    local lastHead
-    if folder then
-        for _, enemy in ipairs(folder:GetChildren()) do
-            local head = enemy:FindFirstChild("Head")
-            if enemy ~= Player.Character and head and isAlive(enemy) and canTarget(enemy)
-                and Player:DistanceFromCharacter(head.Position) < Settings.Distance then
-                targets[#targets + 1] = { enemy, head }
-                lastHead = head
-            end
-        end
-    end
-    return lastHead
-end
-
+-- TeddyHub tbl16.Fast: uma parte por alvo, a cada 0,1 segundo.
 local function fastAttack()
-    local character = Player.Character
-    local tool = isAlive(character) and character:FindFirstChildOfClass("Tool")
-    if not tool or tool.ToolTip == "Gun" then
-        return
-    end
-
-    local targets = {}
-    local enemyHead = collectHeads(targets, workspace:FindFirstChild("Enemies"))
-    local playerHead
-    if Settings.AttackPlayers then
-        playerHead = collectHeads(targets, workspace:FindFirstChild("Characters"))
-    end
+    local character, root = attackContext()
+    if not character then return end
+    local targets = collectTargets(character, root, false)
     if #targets == 0 then
         return
     end
 
-    local leftClickRemote = tool:FindFirstChild("LeftClickRemote")
-    if leftClickRemote then
-        for _, target in ipairs(targets) do
-            local enemyRoot = target[1]:FindFirstChild("HumanoidRootPart")
-            local root = character:FindFirstChild("HumanoidRootPart")
-            if enemyRoot and root then
-                local direction = (enemyRoot.Position - character:GetPivot().Position).Unit
-                pcall(function()
-                    leftClickRemote:FireServer(direction, 1)
-                end)
+    RegisterAttack:FireServer(Settings.AttackRate)
+    RegisterHit:FireServer(targets[1][2], targets)
+end
+
+-- Terceira rotina do TeddyHub: um ataque por ciclo e um registro por NPC.
+local function npcAttack()
+    local character, root = attackContext()
+    if not character then return end
+    local targets = collectTargets(character, root, false, true)
+    local token = tostring(Player.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+    local registered = false
+    for _, target in ipairs(targets) do
+        local enemyRoot = target[1]:FindFirstChild("HumanoidRootPart")
+        if enemyRoot then
+            if not registered then
+                RegisterAttack:FireServer()
+                registered = true
             end
+            RegisterHit:FireServer(enemyRoot, { { target[1], enemyRoot } }, nil, nil, token)
         end
-    else
-        RegisterAttack:FireServer(Settings.ClickDelay)
-        RegisterHit:FireServer(enemyHead or playerHead, targets)
     end
 end
 
@@ -549,7 +559,7 @@ table.insert(connections, autoRadiusInput.FocusLost:Connect(function()
     Settings:SetAutoDetectDistance(autoRadiusInput.Text)
 end))
 
--- O limite escolhido restringe ambas as rotinas sem aumentar seus alcances originais.
+-- As tres rotinas do TeddyHub selecionam alvos a ate 60 studs.
 function Settings:SetDistance(value)
     if destroyed then
         return
@@ -561,7 +571,7 @@ function Settings:SetDistance(value)
         return
     end
 
-    self.Distance = math.clamp(math.floor(distance + 0.5), 1, 100)
+    self.Distance = math.clamp(math.floor(distance + 0.5), 1, 60)
     self.ValidatedDistance = math.min(60, self.Distance)
     distanceInput.Text = tostring(self.Distance)
     saveConfig()
@@ -614,11 +624,22 @@ function Settings:SetEnabled(enabled)
         return
     end
 
+    -- Nao acumule chamadas de seed enquanto a resposta do servidor esta pendente.
+    attackHeartbeat = game:GetService("RunService").Heartbeat:Connect(function()
+        if self.Enabled and not destroyed and not validationWorker then
+            validationWorker = coroutine.create(function()
+                runAttack(validatedAttack)
+                validationWorker = nil
+            end)
+            task.spawn(validationWorker)
+        end
+    end)
+
     table.insert(workers, task.spawn(function()
         while self.Enabled and not destroyed do
-            task.wait(self.ValidatedInterval)
+            task.wait(self.AttackRate)
             if self.Enabled and not destroyed then
-                runAttack(validatedAttack)
+                runAttack(fastAttack)
             end
         end
     end))
@@ -627,7 +648,7 @@ function Settings:SetEnabled(enabled)
         while self.Enabled and not destroyed do
             task.wait(self.ClickDelay)
             if self.Enabled and not destroyed then
-                runAttack(fastAttack)
+                runAttack(npcAttack)
             end
         end
     end))
