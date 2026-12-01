@@ -5,12 +5,30 @@ if _GTAqrcvzuwxX ~= "This file was protected with MoonSec V3" then
 end
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 local localPlayer = Players.LocalPlayer
-game.Players.LocalPlayer:GetMouse()
+local environment = getgenv()
+local oldGui = game.CoreGui:FindFirstChild("ZzkCamlock")
+local previousFrame = oldGui and oldGui:FindFirstChildWhichIsA("Frame")
+local previousPosition = previousFrame and previousFrame.Position
+if environment.ZzkCamlockController then
+    environment.ZzkCamlockController.Stop()
+end
+if oldGui and oldGui.Parent then
+    oldGui:Destroy()
+end
 local v7 = false
-local v11 = game:GetService("Players").LocalPlayer:GetMouse()
-local v12 = true
-getgenv().Key = "q"
+local toggleKey = Enum.KeyCode.Q
+if type(environment.ZzkCamlockBind) == "string" then
+    local success, savedKey = pcall(function()
+        return Enum.KeyCode[environment.ZzkCamlockBind]
+    end)
+    if success and savedKey and savedKey ~= Enum.KeyCode.Unknown then
+        toggleKey = savedKey
+    end
+end
+environment.Key = string.lower(toggleKey.Name)
+
 game.StarterGui:SetCore("SendNotification", { Text = "Credits Zatirohood", Title = "Zzk's Camlock" })
 FindNearestEnemy = function()
 	local v14 = math.huge
@@ -44,24 +62,6 @@ FindNearestEnemy = function()
 	return humanoidRootPart
 end
 local v43 = nil
-RunService.Heartbeat:Connect(function()
-	if v7 == true and v43 then
-		local currentCamera = workspace.CurrentCamera
-		currentCamera.CFrame = CFrame.new(currentCamera.CFrame.p, v43.Position + v43.Velocity * 0.13683333)
-	end
-end)
-v11.KeyDown:Connect(function(a1)
-	if a1 == getgenv().Key then
-		v12 = not v12
-		if v12 then
-			v43 = FindNearestEnemy()
-			v7 = true
-		elseif v43 ~= nil then
-			v43 = nil
-			v7 = false
-		end
-	end
-end)
 local screenGui = Instance.new("ScreenGui")
 local frame = Instance.new("Frame")
 local uiCorner = Instance.new("UICorner")
@@ -69,21 +69,18 @@ local imageLabel = Instance.new("ImageLabel")
 local textButton = Instance.new("TextButton")
 Instance.new("UICorner")
 screenGui.Name = "ZzkCamlock"
+screenGui.ResetOnSpawn = false
 screenGui.Parent = game.CoreGui
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 frame.Parent = screenGui
+frame.Name = "Window"
 frame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
 frame.BorderColor3 = Color3.fromRGB(0, 0, 0)
 frame.BorderSizePixel = 0
-frame.Position = UDim2.new(0.133798108, 0, 0.20107238, 0)
-frame.Size = UDim2.new(0, 195, 0, 65)
+frame.Position = previousPosition or UDim2.new(0.133798108, 0, 0.20107238, 0)
+frame.Size = UDim2.fromOffset(235, 65)
 frame.Active = true
 frame.Draggable = true
-local function v56()
-	frame.Position = UDim2.new(0.5, -frame.AbsoluteSize.X / 2, 0, -frame.AbsoluteSize.Y / 2)
-end
-v56()
-frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(v56)
 uiCorner.Parent = frame
 imageLabel.Name = "Logo"
 imageLabel.Parent = frame
@@ -96,39 +93,177 @@ imageLabel.Size = UDim2.new(0, 64, 0, 65)
 imageLabel.Image = "rbxassetid://830610397"
 imageLabel.ImageTransparency = 0.3
 textButton.Parent = frame
+textButton.Name = "Toggle"
 textButton.BackgroundColor3 = Color3.fromRGB(75, 80, 255)
-textButton.BackgroundTransparency = 5
+textButton.BackgroundTransparency = 1
 textButton.BorderColor3 = Color3.fromRGB(0, 0, 0)
 textButton.BorderSizePixel = 0
-textButton.Position = UDim2.new(0.0792079195, 0, 0.18571429, 0)
-textButton.Size = UDim2.new(0, 170, 0, 44)
+textButton.Position = UDim2.fromOffset(12, 10)
+textButton.Size = UDim2.new(1, -60, 0, 44)
 textButton.Font = Enum.Font.SourceSansSemibold
-textButton.Text = "Zzk's Camlock"
+textButton.Text = "Zzk's Camlock OFF"
 textButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 textButton.TextScaled = true
 textButton.TextSize = 18
 textButton.TextWrapped = true
-local v64 = true
-textButton.MouseButton1Click:Connect(function()
-	v64 = not v64
-	if v64 then
-		textButton.Text = "Zzk's Camlock OFF"
-		v7 = false
-		v43 = nil
-	else
-		textButton.Text = "Zzk's Camlock ON"
-		v7 = true
-		v43 = FindNearestEnemy()
+local gearButton = Instance.new("TextButton")
+gearButton.Name = "Settings"
+gearButton.BackgroundTransparency = 1
+gearButton.AnchorPoint = Vector2.new(1, 0.5)
+gearButton.Position = UDim2.new(1, -8, 0.5, 0)
+gearButton.Size = UDim2.fromOffset(32, 40)
+gearButton.Font = Enum.Font.SourceSansBold
+gearButton.Text = "⚙"
+gearButton.TextSize = 27
+gearButton.TextColor3 = textButton.TextColor3
+gearButton.Parent = frame
+
+local settingsPage = Instance.new("Frame")
+settingsPage.Name = "SettingsPage"
+settingsPage.BackgroundTransparency = 1
+settingsPage.Size = UDim2.fromScale(1, 1)
+settingsPage.Visible = false
+settingsPage.Parent = frame
+
+local title = Instance.new("TextLabel")
+title.BackgroundTransparency = 1
+title.Position = UDim2.fromOffset(16, 9)
+title.Size = UDim2.new(1, -64, 0, 30)
+title.Font = Enum.Font.SourceSansSemibold
+title.Text = "Tecla de ativação"
+title.TextSize = 18
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = settingsPage
+
+local backButton = Instance.new("TextButton")
+backButton.Name = "Back"
+backButton.BackgroundTransparency = 1
+backButton.AnchorPoint = Vector2.new(1, 0)
+backButton.Position = UDim2.new(1, -8, 0, 7)
+backButton.Size = UDim2.fromOffset(32, 32)
+backButton.Font = Enum.Font.SourceSansSemibold
+backButton.Text = "‹"
+backButton.TextSize = 30
+backButton.Parent = settingsPage
+
+local bindButton = Instance.new("TextButton")
+bindButton.Name = "Bind"
+bindButton.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+bindButton.BorderSizePixel = 0
+bindButton.Position = UDim2.fromOffset(16, 48)
+bindButton.Size = UDim2.new(1, -32, 0, 38)
+bindButton.Font = Enum.Font.SourceSansSemibold
+bindButton.Text = toggleKey.Name
+bindButton.TextSize = 19
+bindButton.Parent = settingsPage
+local bindCorner = Instance.new("UICorner")
+bindCorner.CornerRadius = UDim.new(0, 6)
+bindCorner.Parent = bindButton
+
+local bindHint = Instance.new("TextLabel")
+bindHint.Name = "Hint"
+bindHint.BackgroundTransparency = 1
+bindHint.Position = UDim2.fromOffset(12, 94)
+bindHint.Size = UDim2.new(1, -24, 0, 23)
+bindHint.Font = Enum.Font.SourceSans
+bindHint.Text = "Clique na tecla para alterar"
+bindHint.TextSize = 15
+bindHint.TextColor3 = Color3.fromRGB(175, 175, 175)
+bindHint.Parent = settingsPage
+
+local waitingForBind = false
+local connections = {}
+local stopped = false
+local controller = {}
+environment.ZzkCamlockController = controller
+
+local function setEnabled(enabled)
+	v7 = enabled
+	v43 = enabled and FindNearestEnemy() or nil
+	textButton.Text = "Zzk's Camlock " .. (enabled and "ON" or "OFF")
+end
+
+local function cancelBindCapture()
+	waitingForBind = false
+	bindButton.Text = toggleKey.Name
+	bindHint.Text = "Clique na tecla para alterar"
+end
+
+function controller.Stop()
+	if stopped then
+		return
 	end
-end)
-spawn(function()
-	local v66 = 0
-	while true do
-		v66 = v66 + 5
-		if 360 < v66 then
-			v66 = 0
+	stopped = true
+	v7 = false
+	v43 = nil
+	for _, connection in ipairs(connections) do
+		connection:Disconnect()
+	end
+	screenGui:Destroy()
+	if environment.ZzkCamlockController == controller then
+		environment.ZzkCamlockController = nil
+	end
+end
+
+table.insert(connections, screenGui.Destroying:Connect(controller.Stop))
+table.insert(connections, textButton.Activated:Connect(function()
+	setEnabled(not v7)
+end))
+table.insert(connections, gearButton.Activated:Connect(function()
+	cancelBindCapture()
+	textButton.Visible = false
+	gearButton.Visible = false
+	imageLabel.Visible = false
+	settingsPage.Visible = true
+	frame.Size = UDim2.fromOffset(235, 130)
+end))
+table.insert(connections, backButton.Activated:Connect(function()
+	cancelBindCapture()
+	settingsPage.Visible = false
+	textButton.Visible = true
+	gearButton.Visible = true
+	imageLabel.Visible = true
+	frame.Size = UDim2.fromOffset(235, 65)
+end))
+table.insert(connections, bindButton.Activated:Connect(function()
+	waitingForBind = true
+	bindButton.Text = "Pressione uma tecla…"
+	bindHint.Text = "Esc para cancelar"
+end))
+table.insert(connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if input.UserInputType ~= Enum.UserInputType.Keyboard then
+		return
+	end
+	if UserInputService:GetFocusedTextBox() then
+		return
+	end
+	if waitingForBind then
+		if input.KeyCode == Enum.KeyCode.Escape then
+			cancelBindCapture()
+		elseif not gameProcessed and input.KeyCode ~= Enum.KeyCode.Unknown then
+			toggleKey = input.KeyCode
+			environment.ZzkCamlockBind = toggleKey.Name
+			environment.Key = string.lower(toggleKey.Name)
+			cancelBindCapture()
 		end
-		textButton.TextColor3 = Color3.fromHSV(v66 / 360, 1, 1)
-		wait(0.01)
+		return
 	end
-end)
+	if not gameProcessed and input.KeyCode == toggleKey then
+		setEnabled(not v7)
+	end
+end))
+
+local hue = 0
+table.insert(connections, RunService.Heartbeat:Connect(function(deltaTime)
+	hue = (hue + deltaTime * 1.38888889) % 1
+	local color = Color3.fromHSV(hue, 1, 1)
+	textButton.TextColor3 = color
+	gearButton.TextColor3 = color
+	title.TextColor3 = color
+	backButton.TextColor3 = color
+	bindButton.TextColor3 = color
+	local camera = workspace.CurrentCamera
+	if v7 and v43 and v43.Parent and camera then
+		camera.CFrame = CFrame.new(camera.CFrame.p, v43.Position + v43.Velocity * 0.13683333)
+	end
+end))
