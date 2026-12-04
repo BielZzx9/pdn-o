@@ -1,10 +1,5 @@
 
 repeat task.wait() until game:IsLoaded() and game:GetService("Players").LocalPlayer
-if _G.RJR_HUB_autobounty_Loaded then
-	return
-end
-
-_G.RJR_HUB_autobounty_Loaded = true
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -15,6 +10,11 @@ local CommF = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
 local CommE = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
 
 local LocalPlayer = Players.LocalPlayer
+-- Remove the obsolete invitation left by the former interface endpoint.
+local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+local obsoleteInvite = playerGui and playerGui:FindFirstChild("JoinDiscordOverlay")
+if obsoleteInvite then obsoleteInvite:Destroy() end
+_G.RJR_HUB_autobounty_Loaded = nil
 local Net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
 
 -- Language preferences are independent of combat/configuration values.
@@ -477,9 +477,6 @@ end
 if getgenv and getgenv().AutoBountyMainLoaded and getgenv().AutoBountyMainReady then
     return
 end
-if getgenv then
-    getgenv().AutoBountyMainLoaded = true
-end
 
 local LastCaughtError = nil
 
@@ -500,14 +497,24 @@ local InjectedConfig = (function()
     if type(cfg) ~= "table" then return nil end
     return cfg
 end)()
--- Use the same UI dependency as the supplied production backend.
-local WindUI = loadstring(game:HttpGet("https://rjr-loader.top/script/www"))()
-if type(WindUI) ~= "table" or type(WindUI.CreateWindow) ~= "function" then
+-- Repository-owned copy: the former external endpoint now returns a Discord overlay.
+local UI_SOURCE_URL = "https://raw.githubusercontent.com/BielZzx9/pdn-o/main/Zzk%27s%20Hub/dependencias/BountyWindUI.lua"
+local uiOK, WindUI = pcall(function()
+    local source = game:HttpGet(UI_SOURCE_URL)
+    local chunk, compileError = loadstring(source, "@BountyWindUI")
+    if not chunk then error(compileError, 0) end
+    local library = chunk()
+    if type(library) ~= "table" or type(library.CreateWindow) ~= "function" then
+        error("A biblioteca de interface nao retornou CreateWindow", 0)
+    end
+    return library
+end)
+if not uiOK then
     if getgenv then
         getgenv().AutoBountyMainLoaded = nil
         getgenv().AutoBountyMainReady = nil
     end
-    warn("[Auto Bounty] Backend WindUI returned no CreateWindow API: https://rjr-loader.top/script/www")
+    warn("[Auto Bounty] Falha ao carregar a interface: " .. tostring(WindUI))
     return
 end
 
@@ -4345,4 +4352,7 @@ else
 end
 
 
-if getgenv then getgenv().AutoBountyMainReady = true end
+if getgenv then
+    getgenv().AutoBountyMainLoaded = true
+    getgenv().AutoBountyMainReady = true
+end
