@@ -1093,32 +1093,86 @@ local function label(parent, text, size, color, bold)
     }, parent)
 end
 
--- gethui() do Potassium pode falhar por dentro: tenta gethui, CoreGui e PlayerGui, nessa ordem.
+-- Cria a GUI com retry (auto-execute costuma rodar antes do PlayerGui/CoreGui aceitar parent).
 local screen
-for _, getParent in ipairs({
-    function() return gethui() end,
-    function() return game:GetService("CoreGui") end,
-    function()
-        local pg = lp:FindFirstChild("PlayerGui")
-        if pg then return pg end
-        return lp:WaitForChild("PlayerGui", 10)
-    end,
-}) do
-    local ok, parent = pcall(getParent)
-    if ok and typeof(parent) == "Instance" then
+local function tryCreateScreen()
+    local parents = {}
+    local function add(p)
+        if typeof(p) == "Instance" then
+            table.insert(parents, p)
+        end
+    end
+    pcall(function()
+        if type(gethui) == "function" then add(gethui()) end
+    end)
+    pcall(function() add(game:GetService("CoreGui")) end)
+    pcall(function()
+        if lp then add(lp:FindFirstChild("PlayerGui") or lp:FindFirstChildOfClass("PlayerGui")) end
+    end)
+    -- alguns executors
+    pcall(function()
+        if type(get_hidden_gui) == "function" then add(get_hidden_gui()) end
+    end)
+    pcall(function()
+        if type(gethui) ~= "function" and game:GetService("CoreGui") then
+            add(game:GetService("CoreGui"))
+        end
+    end)
+
+    for _, parent in ipairs(parents) do
         local okGui, gui = pcall(function()
+            -- limpa UI antiga no mesmo parent
+            local old = parent:FindFirstChild("ObservationFarmUI")
+            if old then old:Destroy() end
             local g = Instance.new("ScreenGui")
-            g.Name, g.ResetOnSpawn, g.ZIndexBehavior = "ObservationFarmUI", false, Enum.ZIndexBehavior.Sibling
+            g.Name = "ObservationFarmUI"
+            g.ResetOnSpawn = false
+            g.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+            g.DisplayOrder = 999999
+            g.IgnoreGuiInset = true
+            pcall(function()
+                if syn and syn.protect_gui then syn.protect_gui(g) end
+            end)
+            pcall(function()
+                if protect_gui then protect_gui(g) end
+            end)
             g.Parent = parent
             return g
         end)
-        if okGui and gui.Parent == parent then
-            screen = gui
-            break
+        if okGui and gui and gui.Parent then
+            return gui
+        end
+        if okGui and gui then
+            pcall(function() gui:Destroy() end)
         end
     end
+    return nil
 end
-assert(screen, "[ObsFarm] nao consegui criar a interface (gethui, CoreGui e PlayerGui falharam)")
+
+do
+    local lastMsg = 0
+    for attempt = 1, 90 do -- ~45s
+        screen = tryCreateScreen()
+        if screen then
+            pcall(function()
+                warn("[ObsFarm] GUI ok parent=" .. tostring(screen.Parent and screen.Parent.Name) .. " try=" .. attempt)
+            end)
+            break
+        end
+        if tick() - lastMsg > 5 then
+            lastMsg = tick()
+            pcall(function()
+                warn("[ObsFarm] GUI ainda nao subiu (try " .. attempt .. ") — aguardando PlayerGui/CoreGui...")
+            end)
+        end
+        task.wait(0.5)
+    end
+end
+
+if not screen then
+    warn("[ObsFarm] FALHA: nao consegui criar a interface apos varios retries")
+    return
+end
 
 local window = make("Frame", {
     Size = UDim2.fromOffset(380, 540), Position = UDim2.new(0.5, -190, 0.5, -270), BackgroundColor3 = C.bg, ClipsDescendants = true,
@@ -1136,7 +1190,7 @@ make("TextLabel", {
 make("Frame", { Size = UDim2.fromOffset(1, 40), Position = UDim2.fromOffset(72, 16), BackgroundColor3 = C.stroke, BorderSizePixel = 0 }, header)
 local title = label(header, "Observation Farm", 19, C.text, true)
 title.Position, title.Size = UDim2.fromOffset(86, 14), UDim2.fromOffset(180, 24)
-local subtitle = label(header, "ZzkHub · G para ocultar", 12, C.sub)
+local subtitle = label(header, "Banana Cat Hub · G para ocultar", 12, C.sub)
 subtitle.Position, subtitle.Size = UDim2.fromOffset(86, 38), UDim2.fromOffset(200, 18)
 
 local function headerButton(text, x, onClick)
