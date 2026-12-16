@@ -1,7 +1,3 @@
--- Observation Farm: Farm Observation / Auto UP Observation V2 / Hop Server
--- Extraído do banana_hub_mais_recente.txt (linhas 10346-10570 e funções auxiliares).
--- Roblox: Blox Fruits. Nada aqui foi executado: veja o relatório de status.
-
 local env = getgenv()
 if env.ObsFarm and env.ObsFarm.Cleanup then pcall(env.ObsFarm.Cleanup) end
 
