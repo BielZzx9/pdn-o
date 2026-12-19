@@ -144,14 +144,12 @@ end
 local function updateKenLabel()
     if not kenLabel then return end
     local ken = kenState.value or 0
+    kenLabel.Text = string.format("%d/5000", ken)
     if kenState.v2Done then
-        kenLabel.Text = string.format("Ken: %d/5000  ·  Haki V2: feito", ken)
         kenLabel.TextColor3 = Color3.fromRGB(120, 220, 150)
     elseif ken >= 5000 then
-        kenLabel.Text = string.format("Ken: %d/5000  ·  pronto pro V2", ken)
         kenLabel.TextColor3 = Color3.fromRGB(255, 210, 100)
     else
-        kenLabel.Text = string.format("Ken: %d/5000", ken)
         kenLabel.TextColor3 = Color3.fromRGB(140, 140, 162)
     end
 end
@@ -671,6 +669,23 @@ local function pushCandidate(list, seen, id, visited)
     table.insert(list, id)
 end
 
+-- como o Banana: ignora servidor cheio (Count <= MaxPlayers-2). Sem Count no registro, não filtra.
+local function serverHasRoom(info)
+    if type(info) ~= "table" or type(info.Count) ~= "number" then return true end
+    return info.Count <= (Players.MaxPlayers or 12) - 2
+end
+
+local function shapeOf(v)
+    if type(v) ~= "table" then return typeof(v) .. ":" .. tostring(v):sub(1, 40) end
+    local out, n = {}, 0
+    for k, x in pairs(v) do
+        n += 1
+        if n > 8 then break end
+        out[#out + 1] = tostring(k) .. "=" .. typeof(x) .. (type(x) ~= "table" and (":" .. tostring(x):sub(1, 24)) or "")
+    end
+    return "{" .. table.concat(out, ", ") .. "}"
+end
+
 -- __ServerBrowser:InvokeServer(page) → mapa/array de jobIds
 local function collectFromBrowser(visited, limit)
     limit = limit or 50
@@ -682,12 +697,13 @@ local function collectFromBrowser(visited, limit)
     end
     local candidates, seen = {}, {}
     local pagesOk = 0
+    local shapeLogged, fullSkipped = false, 0
     for page = 1, 40 do
         local ok, list = pcall(function()
             return browser:InvokeServer(page)
         end)
         if not ok then
-            obsLog("browser page " .. page .. " err: " .. tostring(list):sub(1, 50))
+            obsLog("browser page " .. page .. " err: " .. tostring(list):sub(1, 200))
             break
         end
         if type(list) ~= "table" then
@@ -698,7 +714,13 @@ local function collectFromBrowser(visited, limit)
         -- mapa jobId -> info
         for jobId, info in pairs(list) do
             pageCount += 1
-            if type(jobId) == "number" and type(info) == "table" and info.id then
+            if not shapeLogged then
+                shapeLogged = true
+                obsLog("browser shape: " .. typeof(jobId) .. " -> " .. shapeOf(info))
+            end
+            if not serverHasRoom(info) then
+                fullSkipped += 1
+            elseif type(jobId) == "number" and type(info) == "table" and info.id then
                 pushCandidate(candidates, seen, info.id, visited)
             elseif type(info) == "table" and (info.id or info.jobId or info.JobId) then
                 pushCandidate(candidates, seen, info.id or info.jobId or info.JobId, visited)
@@ -716,7 +738,7 @@ local function collectFromBrowser(visited, limit)
                 local e = list[i]
                 if type(e) == "string" or type(e) == "number" then
                     pushCandidate(candidates, seen, e, visited)
-                elseif type(e) == "table" then
+                elseif type(e) == "table" and serverHasRoom(e) then
                     pushCandidate(candidates, seen, e.id or e.jobId or e.JobId, visited)
                 end
                 if #candidates >= limit then
@@ -731,7 +753,7 @@ local function collectFromBrowser(visited, limit)
         pagesOk += 1
         task.wait(0.05)
     end
-    obsLog(string.format("browser: %d candidates em %d pages", #candidates, pagesOk))
+    obsLog(string.format("browser: %d candidates em %d pages (%d cheios ignorados)", #candidates, pagesOk, fullSkipped))
     return candidates
 end
 
@@ -816,6 +838,29 @@ local function pickServer(visited)
     obsLog("pick: " .. tostring(pick):sub(1, 12) .. "... de " .. #candidates)
     return pick, "ok"
 end
+
+local hopConns = {}
+local lastHop = { target = nil, at = 0, failedAt = 0 }
+local function noteHopFailure(kind, msg)
+    obsLog("Hop erro [" .. kind .. "]: " .. tostring(msg):sub(1, 300), true)
+    if lastHop.target and tick() - lastHop.at < 30 then
+        hopBlacklist[lastHop.target] = tick() + 600
+        lastHop.failedAt = tick()
+    end
+end
+pcall(function()
+    table.insert(hopConns, GuiService.ErrorMessageChanged:Connect(function()
+        local msg = GuiService:GetErrorMessage()
+        if msg and msg ~= "" then
+            noteHopFailure("GuiService/" .. tostring(GuiService:GetErrorType()), msg)
+        end
+    end))
+end)
+pcall(function()
+    table.insert(hopConns, game:GetService("TeleportService").TeleportInitFailed:Connect(function(_, result, msg)
+        noteHopFailure("TeleportInitFailed/" .. tostring(result), msg)
+    end))
+end)
 
 local hopping = false
 local function HopServer(delaySec)
@@ -902,6 +947,7 @@ local function HopServer(delaySec)
         end
         visited[target] = true
         saveVisited(visited)
+        lastHop.target, lastHop.at = target, tick()
         statusWithKen("Hop: teleportando...")
         obsLog("Hop: teleport target=" .. tostring(target):sub(1, 18))
         local browser = RS:FindFirstChild("__ServerBrowser")
@@ -914,7 +960,7 @@ local function HopServer(delaySec)
             end
         end)
         if not ok then
-            obsLog("Hop fail: " .. tostring(err):sub(1, 50) .. " — blacklist 10min", true)
+            obsLog("Hop fail: " .. tostring(err):sub(1, 300) .. " — blacklist 10min", true)
             hopBlacklist[target] = tick() + 600
             task.wait(retry)
         else
@@ -926,11 +972,17 @@ local function HopServer(delaySec)
                     left = true
                     break
                 end
+                if lastHop.failedAt >= lastHop.at then break end
                 task.wait(0.5)
             end
             if left or tostring(game.JobId) ~= startJob then
                 obsLog("Hop ok novo job=" .. tostring(game.JobId):sub(1, 10), true)
                 break
+            end
+            if lastHop.failedAt >= lastHop.at then
+                obsLog("Hop: servidor recusou o teleport, próximo", true)
+                task.wait(0.4)
+                continue
             end
             obsLog("Hop: 3s sem sair — blacklist server e próximo", true)
             hopBlacklist[target] = tick() + 600
@@ -1768,20 +1820,18 @@ end, function(v)
     if Settings.autoTeam then task.spawn(joinTeam) end
 end)
 
-local kenRow = make("Frame", {
-    Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1, LayoutOrder = 900,
-}, cfg)
-make("UIPadding", { PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16) }, kenRow)
+-- contador de Ken sozinho no canto de cima (fora da janela: a tecla G não esconde)
+local KEN_CORNER = { anchor = Vector2.new(1, 0), pos = UDim2.new(1, -12, 0, 42) }
+local kenCorner = make("Frame", {
+    Name = "KenCorner", AnchorPoint = KEN_CORNER.anchor, Position = KEN_CORNER.pos,
+    Size = UDim2.fromOffset(104, 30), BackgroundColor3 = C.bg, BackgroundTransparency = 0.15, Active = false,
+}, screen)
+round(kenCorner, 8)
+outline(kenCorner)
 kenLabel = make("TextLabel", {
-    Size = UDim2.new(1, 0, 1, 0),
-    BackgroundTransparency = 1,
-    Text = "Ken: —/5000",
-    TextSize = 14,
-    TextColor3 = C.sub,
-    Font = Enum.Font.GothamBold,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextTruncate = Enum.TextTruncate.AtEnd,
-}, kenRow)
+    Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "—/5000",
+    TextSize = 15, TextColor3 = C.sub, Font = Enum.Font.GothamBold,
+}, kenCorner)
 task.defer(function()
     pollKenStatus(true)
     updateKenLabel()
@@ -1829,6 +1879,7 @@ local function cleanup()
     Settings.v2, Settings.farm = false, false
     stopMover()
     for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
+    for _, c in ipairs(hopConns) do pcall(function() c:Disconnect() end) end
     if screen then screen:Destroy() end
     env.ObsFarm = nil
 end
