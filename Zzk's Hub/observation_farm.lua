@@ -863,7 +863,34 @@ local function HopServer(delaySec)
         local target = select(1, pickServer(visited))
         if not target then
             obsLog("Hop: sem candidatos try=" .. tries, true)
-            -- NÃO usa Teleport(placeId) — causa Error 773 restricted em várias seas
+            statusWithKen("Hop: sem candidatos — rejoin")
+            -- a cada 3 falhas sem lista: rejoin no mesmo job (refresh)
+            -- a cada 6: tenta Teleport do place (server aleatório da mesma place)
+            local ts = game:GetService("TeleportService")
+            if tries % 6 == 0 then
+                obsLog("Hop: fallback Teleport(placeId) try=" .. tries)
+                pcall(function()
+                    ts:Teleport(game.PlaceId, lp)
+                end)
+            else
+                obsLog("Hop: rejoin mesmo JobId=" .. startJob:sub(1, 10))
+                pcall(function()
+                    ts:TeleportToPlaceInstance(game.PlaceId, startJob, lp)
+                end)
+            end
+            for _ = 1, 10 do
+                if tostring(game.JobId) ~= startJob then break end
+                task.wait(0.5)
+            end
+            if tostring(game.JobId) ~= startJob then
+                obsLog("Hop: saiu após rejoin/teleport", true)
+                break
+            end
+            -- limpa visited pra próxima rodada de busca
+            if tries % 3 == 0 then
+                saveVisited({})
+                obsLog("Hop: visited limpo após sem candidatos")
+            end
             task.wait(retry + 1)
             continue
         end
@@ -1538,7 +1565,8 @@ end
 local BASE_W, BASE_H = 340, 500
 local window = make("Frame", {
     Size = UDim2.fromOffset(BASE_W, BASE_H),
-    Position = UDim2.new(0.5, -math.floor(BASE_W / 2), 0.5, -math.floor(BASE_H / 2)),
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.fromScale(0.5, 0.5),
     BackgroundColor3 = C.bg,
     ClipsDescendants = true,
 }, screen)
@@ -1548,19 +1576,25 @@ outline(window)
 local uiScale = make("UIScale", { Scale = 1 }, window)
 local minimized = false
 
+local function centerWindow()
+    -- sempre no centro da janela (scale 0.5 / 0.5, offset 0)
+    window.AnchorPoint = Vector2.new(0.5, 0.5)
+    window.Position = UDim2.fromScale(0.5, 0.5)
+end
+
 local function refreshUiScale()
     local cam = workspace.CurrentCamera
     local vs = cam and cam.ViewportSize or Vector2.new(1280, 720)
-    -- ~30% da largura da janela, limitado
     local targetW = math.clamp(vs.X * 0.30, 200, 360)
     local s = targetW / BASE_W
-    -- janela baixa: encolhe mais
     if vs.Y < 700 then
         s = math.min(s, vs.Y / 900)
     end
     s = math.clamp(s, 0.45, 1.05)
     uiScale.Scale = s
+    centerWindow()
 end
+centerWindow()
 refreshUiScale()
 pcall(function()
     local cam = workspace.CurrentCamera
