@@ -87,7 +87,7 @@ end
 -- ===================== configuração salva =====================
 local FOLDER = "Observation Farm"
 local FILE = FOLDER .. "/" .. (lp and lp.Name or "unknown") .. ".json"
-local Settings = { weapon = "Melee", speed = 300, v2 = false, farm = false, hop = false, team = "", autoTeam = true, buso = true }
+local Settings = { weapon = "Melee", speed = 300, v2 = false, farm = false, hop = false, team = "", autoTeam = true, buso = true, maxServerSec = 120 }
 do
     local ok, data = pcall(function() return HttpService:JSONDecode(readfile(FILE)) end)
     if ok and type(data) == "table" then
@@ -107,6 +107,50 @@ local statusLabel
 local function setStatus(text)
     if statusLabel then statusLabel.Text = text end
 end
+
+-- Ken (Observation) progress via KenTalk Status + limite de tempo no server
+local kenState = { value = 0, lastPoll = 0 }
+local serverSession = { jobId = tostring(game.JobId), entered = tick() }
+
+local function refreshServerSession()
+    local jid = tostring(game.JobId)
+    if jid ~= serverSession.jobId then
+        serverSession.jobId = jid
+        serverSession.entered = tick()
+        return true
+    end
+    return false
+end
+
+local function serverElapsed()
+    refreshServerSession()
+    return tick() - serverSession.entered
+end
+
+local function serverTimeLimitReached()
+    local limit = tonumber(Settings.maxServerSec) or 120
+    return serverElapsed() >= limit
+end
+
+local function pollKenStatus(force)
+    if not force and (tick() - kenState.lastPoll) < 2 then
+        return kenState.value
+    end
+    kenState.lastPoll = tick()
+    local raw = invokeCommF("KenTalk", "Status")
+    if raw ~= nil then
+        kenState.value = tonumber((string.gsub(tostring(raw), "%D", ""))) or kenState.value
+    end
+    return kenState.value
+end
+
+local function statusWithKen(msg)
+    local ken = pollKenStatus(false)
+    local left = math.max(0, (tonumber(Settings.maxServerSec) or 120) - serverElapsed())
+    local base = string.format("Ken: %d/5000 | server %.0fs | %s", ken, left, msg)
+    setStatus(base)
+end
+
 
 -- ===================== auxiliares portadas do hub =====================
 local function IsMobAlive(m)
@@ -604,11 +648,17 @@ local function HopServer(delaySec)
         return
     end
     hopping = true
-    local retry = delaySec or 4
+    local retry = delaySec or 3
     local tries = 0
-    while alive and Settings.hop and Settings.farm and tries < 8 do
+    local startJob = tostring(game.JobId)
+    -- fica tentando até sair do server (JobId muda) ou desligar hop/farm
+    while alive and Settings.hop and Settings.farm do
         tries += 1
-        setStatus("Hop Server: procurando servidor (" .. tries .. ")...")
+        if refreshServerSession() or tostring(game.JobId) ~= startJob then
+            statusWithKen("Hop Server: entrou em outro server")
+            break
+        end
+        statusWithKen("Hop: procurando server (" .. tries .. ")")
         local visited = loadVisited()
         if visitedCount(visited) > 250 then
             visited = {}
@@ -616,7 +666,7 @@ local function HopServer(delaySec)
         end
         local target = pickServer(visited)
         if not target then
-            setStatus("Hop Server: nenhum servidor livre, limpando lista e tentando de novo")
+            statusWithKen("Hop: lista vazia, limpando e tentando de novo")
             visited = {}
             saveVisited(visited)
             task.wait(retry)
@@ -624,7 +674,7 @@ local function HopServer(delaySec)
         end
         visited[target] = true
         saveVisited(visited)
-        setStatus("Hop Server: teleportando...")
+        statusWithKen("Hop: teleportando...")
         local browser = RS:FindFirstChild("__ServerBrowser")
         local ok, err = pcall(function()
             if browser then
@@ -634,24 +684,28 @@ local function HopServer(delaySec)
             end
         end)
         if not ok then
-            setStatus("Hop Server: falhou (" .. tostring(err):sub(1, 40) .. ")")
+            statusWithKen("Hop falhou: " .. tostring(err):sub(1, 35))
             task.wait(retry)
         else
-            -- deu o pedido de teleporte; espera sair do servidor
-            for _ = 1, 20 do
-                if not alive or not Settings.hop then
+            for _ = 1, 16 do
+                if not alive or not Settings.hop or not Settings.farm then
+                    break
+                end
+                if tostring(game.JobId) ~= startJob then
                     break
                 end
                 task.wait(0.5)
             end
-            setStatus("Hop Server: ainda no mesmo server, tentando outro...")
+            if tostring(game.JobId) ~= startJob or refreshServerSession() then
+                statusWithKen("Hop ok: server novo")
+                break
+            end
+            statusWithKen("Hop: ainda no mesmo, tentando outro...")
             task.wait(retry)
         end
     end
     hopping = false
-    if alive and Settings.hop and Settings.farm then
-        setStatus("Hop Server: esgotou tentativas, farm continua")
-    end
+    refreshServerSession()
 end
 
 -- ===================== Farm Observation =====================
@@ -660,48 +714,94 @@ local function blurOn()
     return blur and blur.Enabled
 end
 
--- O Hop Server só é liberado (hopReady = true) quando o haki foi usado, já acabou
--- e o jogador está longe do alvo (o próprio farm se afasta 50 studs ao reativar).
-local obs = { used = false, hopReady = false }
+-- hopReady: haki usou e acabou; também hopa se estourar maxServerSec (default 2 min)
+local obs = { used = false, hopReady = false, noHitSince = 0 }
+
+local function forceHopIfNeeded(reason)
+    if not Settings.hop or not Settings.farm then
+        return false
+    end
+    if hopping then
+        return true
+    end
+    statusWithKen(reason or "Hop forçado")
+    obs.used, obs.hopReady = false, false
+    HopServer()
+    refreshServerSession()
+    return true
+end
 
 local function FarmObservation()
+    refreshServerSession()
+    pollKenStatus(false)
+
+    -- limite de tempo no server (evita ficar preso quando NPC para de bater)
+    if Settings.hop and serverTimeLimitReached() then
+        forceHopIfNeeded("limite 2min no server — hop")
+        return
+    end
+
     local mobName = (game.PlaceId == 4442272183 or game.PlaceId == 79091703265657) and "Marine Captain" or "Marine Commodore"
     local mob = DetectMob(mobName)
     local spawnPart = not mob and DetectPartSpawnMob(mobName)
     local anchor = mob and mob.HumanoidRootPart or spawnPart
     if not anchor then
-        setStatus("Farm Observation: " .. mobName .. " não encontrado")
+        statusWithKen(mobName .. " sumiu")
         task.wait(1)
+        -- se ficou sem NPC por tempo demais, hopa
+        if Settings.hop and serverTimeLimitReached() then
+            forceHopIfNeeded("sem NPC + limite server")
+        end
         return
     end
     if not blurOn() then
-        setStatus("Farm Observation: ligando a observação")
+        statusWithKen("ligando observação")
         pressKey("E")
         task.wait()
         toTarget(anchor.CFrame * (mob and CFrame.new(0, 0, 50) or CFrame.new(0, 60, 0)))
-        task.wait(3)
+        task.wait(2.5)
         if not blurOn() then
             local root = myRoot()
             local away = root and (root.Position - anchor.Position).Magnitude >= 40
-            if obs.used and away then obs.hopReady = true end
-            if obs.hopReady and Settings.hop then
-                setStatus("Haki acabou: Hop Server liberado")
-                HopServer()
-                obs.used, obs.hopReady = false, false
+            if obs.used and away then
+                obs.hopReady = true
+            end
+            if Settings.hop and (obs.hopReady or serverTimeLimitReached()) then
+                forceHopIfNeeded(obs.hopReady and "haki acabou — hop" or "limite server — hop")
             elseif not obs.used then
-                setStatus("Farm Observation: observação não ligou, tentando de novo")
+                statusWithKen("obs não ligou, retry")
             end
         end
     else
         obs.used, obs.hopReady = true, false
-        setStatus("Farm Observation: treinando em " .. mobName)
+        statusWithKen("treinando " .. mobName)
         if mob then
+            local lastAlive = true
+            local stuckT = tick()
             repeat
-                task.wait()
+                task.wait(0.05)
                 toTarget(anchor.CFrame * CFrame.new(0, 0, 3))
-            until not Settings.farm or not blurOn() or not IsMobAlive(mob)
+                -- se o mob morreu, pega outro / sai do loop
+                if not IsMobAlive(mob) then
+                    lastAlive = false
+                    break
+                end
+                -- se hop on e estoura 2 min no meio do treino, hopa
+                if Settings.hop and serverTimeLimitReached() then
+                    forceHopIfNeeded("2min no server durante treino")
+                    return
+                end
+                -- atualiza ken de vez em quando no status
+                if tick() - kenState.lastPoll >= 3 then
+                    statusWithKen("treinando " .. mobName)
+                end
+            until not Settings.farm or not blurOn()
+            if not lastAlive and Settings.farm then
+                statusWithKen("NPC morreu, procurando outro")
+            end
         else
             toTarget(anchor.CFrame * CFrame.new(0, 60, 0))
+            task.wait(0.5)
         end
     end
 end
@@ -841,6 +941,27 @@ local function gameReady()
 end
 
 local function anyFarm() return Settings.v2 or Settings.farm end
+
+-- observa troca de JobId (hop concluído) e mantém Ken no status
+task.spawn(function()
+    local lastJob = tostring(game.JobId)
+    while alive do
+        local jid = tostring(game.JobId)
+        if jid ~= lastJob then
+            lastJob = jid
+            serverSession.jobId = jid
+            serverSession.entered = tick()
+            obs.used, obs.hopReady = false, false
+            if Settings.farm then
+                statusWithKen("novo server — timer reset")
+            end
+        end
+        if Settings.farm or Settings.v2 then
+            pollKenStatus(true)
+        end
+        task.wait(1.5)
+    end
+end)
 
 local function setFarm(key, on)
     Settings[key] = on
@@ -1186,7 +1307,7 @@ make("TextLabel", {
 make("Frame", { Size = UDim2.fromOffset(1, 40), Position = UDim2.fromOffset(72, 16), BackgroundColor3 = C.stroke, BorderSizePixel = 0 }, header)
 local title = label(header, "Observation Farm", 19, C.text, true)
 title.Position, title.Size = UDim2.fromOffset(86, 14), UDim2.fromOffset(180, 24)
-local subtitle = label(header, "ZzkHub · G para ocultar", 12, C.sub)
+local subtitle = label(header, "Banana Cat Hub · G para ocultar", 12, C.sub)
 subtitle.Position, subtitle.Size = UDim2.fromOffset(86, 38), UDim2.fromOffset(200, 18)
 
 local function headerButton(text, x, onClick)
