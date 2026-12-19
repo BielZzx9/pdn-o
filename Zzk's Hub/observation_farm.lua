@@ -1436,7 +1436,7 @@ make("TextLabel", {
 make("Frame", { Size = UDim2.fromOffset(1, 40), Position = UDim2.fromOffset(72, 16), BackgroundColor3 = C.stroke, BorderSizePixel = 0 }, header)
 local title = label(header, "Observation Farm", 19, C.text, true)
 title.Position, title.Size = UDim2.fromOffset(86, 14), UDim2.fromOffset(180, 24)
-local subtitle = label(header, "Banana Cat Hub · G para ocultar", 12, C.sub)
+local subtitle = label(header, "Zzk · G para ocultar", 12, C.sub)
 subtitle.Position, subtitle.Size = UDim2.fromOffset(86, 38), UDim2.fromOffset(200, 18)
 
 local function headerButton(text, x, onClick)
