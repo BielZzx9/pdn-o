@@ -109,8 +109,10 @@ local function setStatus(text)
 end
 
 -- Ken (Observation) progress via KenTalk Status + limite de tempo no server
-local kenState = { value = 0, lastPoll = 0 }
+local kenState = { value = 0, lastPoll = 0, v2Done = false }
+local kenLabel -- UI topo
 local serverSession = { jobId = tostring(game.JobId), entered = tick() }
+local hopBlacklist = {} -- jobIds que deram 773 / falharam
 
 local function refreshServerSession()
     local jid = tostring(game.JobId)
@@ -128,8 +130,30 @@ local function serverElapsed()
 end
 
 local function serverTimeLimitReached()
+    -- hop de 2 min só no farm de Ken (<5k). em V2 não hopa por tempo
+    if not Settings.hop or not Settings.farm then
+        return false
+    end
+    if (kenState.value or 0) >= 5000 then
+        return false
+    end
     local limit = tonumber(Settings.maxServerSec) or 120
     return serverElapsed() >= limit
+end
+
+local function updateKenLabel()
+    if not kenLabel then return end
+    local ken = kenState.value or 0
+    if kenState.v2Done then
+        kenLabel.Text = string.format("Ken: %d/5000  ·  Haki V2: feito", ken)
+        kenLabel.TextColor3 = Color3.fromRGB(120, 220, 150)
+    elseif ken >= 5000 then
+        kenLabel.Text = string.format("Ken: %d/5000  ·  pronto pro V2", ken)
+        kenLabel.TextColor3 = Color3.fromRGB(255, 210, 100)
+    else
+        kenLabel.Text = string.format("Ken: %d/5000", ken)
+        kenLabel.TextColor3 = Color3.fromRGB(140, 140, 162)
+    end
 end
 
 local function pollKenStatus(force)
@@ -141,14 +165,42 @@ local function pollKenStatus(force)
     if raw ~= nil then
         kenState.value = tonumber((string.gsub(tostring(raw), "%D", ""))) or kenState.value
     end
+    updateKenLabel()
     return kenState.value
 end
 
+-- status do rodapé: ação + tempo; Ken fica no label do topo
 local function statusWithKen(msg)
-    local ken = pollKenStatus(false)
     local left = math.max(0, (tonumber(Settings.maxServerSec) or 120) - serverElapsed())
-    local base = string.format("Ken: %d/5000 | server %.0fs | %s", ken, left, msg)
-    setStatus(base)
+    if Settings.hop and Settings.farm and (kenState.value or 0) < 5000 then
+        setStatus(string.format("%s  ·  server %.0fs", msg, left))
+    else
+        setStatus(tostring(msg))
+    end
+    updateKenLabel()
+end
+
+-- ao bater 5k: desliga farm+hop e liga só V2
+local function switchToV2AtCap()
+    local ken = kenState.value or 0
+    if ken < 5000 or kenState.v2Done then
+        return false
+    end
+    if Settings.farm or Settings.hop then
+        Settings.farm = false
+        Settings.hop = false
+        saveSettings()
+        obsLog("Ken 5k → desligou Farm/Hop, ligando V2", true)
+    end
+    if not Settings.v2 then
+        Settings.v2 = true
+        saveSettings()
+        -- setFarm pode não existir ainda no parse; runners liga no fim
+        if type(setFarm) == "function" then
+            setFarm("v2", true)
+        end
+    end
+    return true
 end
 
 
@@ -735,6 +787,14 @@ local function collectFromPublicApi(visited, limit)
 end
 
 local function pickServer(visited)
+    -- aplica blacklist atual
+    for id, untilT in pairs(hopBlacklist) do
+        if type(untilT) == "number" and untilT > tick() then
+            visited[id] = true
+        elseif type(untilT) == "number" then
+            hopBlacklist[id] = nil
+        end
+    end
     local candidates = collectFromBrowser(visited, 50)
     if #candidates == 0 then
         obsLog("pick: browser vazio → API pública")
@@ -763,12 +823,20 @@ local function HopServer(delaySec)
         obsLog("HopServer: já em hop, ignora chamada")
         return
     end
+    -- com Ken 5k não hopa (missão V2)
+    if (pollKenStatus(false) or 0) >= 5000 then
+        obsLog("HopServer: Ken>=5k, hop cancelado")
+        return
+    end
+    if not Settings.hop or not Settings.farm then
+        return
+    end
     hopping = true
-    local retry = delaySec or 3
+    local retry = delaySec or 2
     local tries = 0
     local startJob = tostring(game.JobId)
-    obsLog("HopServer start job=" .. startJob:sub(1, 8), true)
-    while alive and Settings.hop and Settings.farm do
+    obsLog("HopServer start job=" .. startJob:sub(1, 10), true)
+    while alive and Settings.hop and Settings.farm and (kenState.value or 0) < 5000 do
         tries += 1
         if tostring(game.JobId) ~= startJob then
             obsLog("Hop: JobId mudou — sucesso", true)
@@ -776,32 +844,39 @@ local function HopServer(delaySec)
         end
         statusWithKen("Hop: procurando (" .. tries .. ")")
         local visited = loadVisited()
-        -- não deixa a lista de visited matar o hop: limpa se > 80 ou a cada 12 tries
-        if visitedCount(visited) > 80 or tries % 12 == 0 then
-            obsLog("Hop: limpando visited (n=" .. visitedCount(visited) .. ")")
+        -- mescla blacklist de falhas (773 etc)
+        for id, untilT in pairs(hopBlacklist) do
+            if type(untilT) == "number" and untilT > tick() then
+                visited[id] = true
+            end
+        end
+        if visitedCount(visited) > 120 then
+            obsLog("Hop: visited grande, limpa (mantém blacklist)")
             visited = {}
+            for id, untilT in pairs(hopBlacklist) do
+                if type(untilT) == "number" and untilT > tick() then
+                    visited[id] = true
+                end
+            end
             saveVisited(visited)
         end
-        local target, why = pickServer(visited)
+        local target = select(1, pickServer(visited))
         if not target then
-            obsLog("Hop: lista vazia try=" .. tries .. " — fallback TeleportService", true)
-            -- último recurso: teleporte "aleatório" pro mesmo place (Roblox escolhe server)
-            pcall(function()
-                game:GetService("TeleportService"):Teleport(game.PlaceId, lp)
-            end)
-            for _ = 1, 12 do
-                if tostring(game.JobId) ~= startJob then break end
-                task.wait(0.5)
-            end
-            if tostring(game.JobId) == startJob then
-                task.wait(retry)
-            end
+            obsLog("Hop: sem candidatos try=" .. tries, true)
+            -- NÃO usa Teleport(placeId) — causa Error 773 restricted em várias seas
+            task.wait(retry + 1)
+            continue
+        end
+        if hopBlacklist[target] and hopBlacklist[target] > tick() then
+            obsLog("Hop: target na blacklist, skip")
+            visited[target] = true
+            saveVisited(visited)
             continue
         end
         visited[target] = true
         saveVisited(visited)
         statusWithKen("Hop: teleportando...")
-        obsLog("Hop: teleport target=" .. tostring(target):sub(1, 16))
+        obsLog("Hop: teleport target=" .. tostring(target):sub(1, 18))
         local browser = RS:FindFirstChild("__ServerBrowser")
             or (RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("__ServerBrowser"))
         local ok, err = pcall(function()
@@ -812,24 +887,27 @@ local function HopServer(delaySec)
             end
         end)
         if not ok then
-            obsLog("Hop invoke fail: " .. tostring(err):sub(1, 60), true)
-            -- tenta TeleportService direto no job
-            pcall(function()
-                game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, target, lp)
-            end)
+            obsLog("Hop fail: " .. tostring(err):sub(1, 50) .. " — blacklist 10min", true)
+            hopBlacklist[target] = tick() + 600
             task.wait(retry)
         else
-            for _ = 1, 18 do
+            -- espera só ~3s; se não saiu, ignora esse server e tenta outro
+            local left = false
+            for _ = 1, 6 do
                 if not alive or not Settings.hop or not Settings.farm then break end
-                if tostring(game.JobId) ~= startJob then break end
+                if tostring(game.JobId) ~= startJob then
+                    left = true
+                    break
+                end
                 task.wait(0.5)
             end
-            if tostring(game.JobId) ~= startJob then
-                obsLog("Hop ok novo job=" .. tostring(game.JobId):sub(1, 8), true)
+            if left or tostring(game.JobId) ~= startJob then
+                obsLog("Hop ok novo job=" .. tostring(game.JobId):sub(1, 10), true)
                 break
             end
-            obsLog("Hop: ainda no mesmo server após teleport", true)
-            task.wait(retry)
+            obsLog("Hop: 3s sem sair — blacklist server e próximo", true)
+            hopBlacklist[target] = tick() + 600
+            task.wait(0.4)
         end
     end
     hopping = false
@@ -862,7 +940,16 @@ end
 
 local function FarmObservation()
     refreshServerSession()
-    pollKenStatus(false)
+    local ken = pollKenStatus(false)
+    updateKenLabel()
+
+    -- 5k: para farm/hop e deixa só V2 fazer a missão
+    if ken >= 5000 then
+        switchToV2AtCap()
+        statusWithKen("Ken 5k — Farm off, V2 on")
+        task.wait(1)
+        return
+    end
 
     -- limite de tempo no server (evita ficar preso quando NPC para de bater)
     if Settings.hop and serverTimeLimitReached() then
@@ -967,6 +1054,26 @@ local function nearNPC()
 end
 
 local function ObservationV2()
+    local ken = pollKenStatus(true)
+    updateKenLabel()
+    if kenState.v2Done then
+        setStatus("Observation V2: já feito")
+        Settings.v2 = false
+        saveSettings()
+        task.wait(1)
+        return
+    end
+    -- V2 não faz nada até Ken 5k (farm observation sobe o ken antes)
+    if ken < 5000 then
+        setStatus("V2 aguardando Ken 5k (" .. tostring(ken) .. "/5000)")
+        task.wait(2)
+        return
+    end
+    -- garante farm/hop off na missão
+    if Settings.farm or Settings.hop then
+        Settings.farm, Settings.hop = false, false
+        saveSettings()
+    end
     local progress = invokeCommF("CitizenQuestProgress", "Citizen")
     local title, visible = questUI()
     if progress == 0 then
@@ -1021,6 +1128,8 @@ local function ObservationV2()
                 setStatus("Observation V2: comprando com o Ken")
                 invokeCommF("CitizenQuestProgress", "Citizen")
                 invokeCommF("KenTalk2", "Buy")
+                kenState.v2Done = true
+                updateKenLabel()
             else
                 setStatus("Observation V2: coletando frutas")
                 for _, spawnerName in ipairs({ "PineappleSpawner", "BananaSpawner", "AppleSpawner" }) do
@@ -1071,7 +1180,7 @@ end
 
 local function anyFarm() return Settings.v2 or Settings.farm end
 
--- observa troca de JobId (hop concluído) e mantém Ken no status
+-- observa JobId + Ken; em 5k troca sozinho pro V2
 task.spawn(function()
     local lastJob = tostring(game.JobId)
     while alive do
@@ -1085,10 +1194,16 @@ task.spawn(function()
                 statusWithKen("novo server — timer reset")
             end
         end
-        if Settings.farm or Settings.v2 then
-            pollKenStatus(true)
+        local ken = pollKenStatus(true)
+        if ken >= 5000 and not kenState.v2Done then
+            if Settings.farm or Settings.hop or not Settings.v2 then
+                switchToV2AtCap()
+                if Settings.v2 and type(setFarm) == "function" then
+                    pcall(setFarm, "v2", true)
+                end
+            end
         end
-        task.wait(1.5)
+        task.wait(2)
     end
 end)
 
@@ -1420,11 +1535,47 @@ if not screen then
     return
 end
 
+local BASE_W, BASE_H = 340, 500
 local window = make("Frame", {
-    Size = UDim2.fromOffset(380, 540), Position = UDim2.new(0.5, -190, 0.5, -270), BackgroundColor3 = C.bg, ClipsDescendants = true,
+    Size = UDim2.fromOffset(BASE_W, BASE_H),
+    Position = UDim2.new(0.5, -math.floor(BASE_W / 2), 0.5, -math.floor(BASE_H / 2)),
+    BackgroundColor3 = C.bg,
+    ClipsDescendants = true,
 }, screen)
-round(window, 16)
+round(window, 14)
 outline(window)
+
+local uiScale = make("UIScale", { Scale = 1 }, window)
+local minimized = false
+
+local function refreshUiScale()
+    local cam = workspace.CurrentCamera
+    local vs = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    -- ~30% da largura da janela, limitado
+    local targetW = math.clamp(vs.X * 0.30, 200, 360)
+    local s = targetW / BASE_W
+    -- janela baixa: encolhe mais
+    if vs.Y < 700 then
+        s = math.min(s, vs.Y / 900)
+    end
+    s = math.clamp(s, 0.45, 1.05)
+    uiScale.Scale = s
+end
+refreshUiScale()
+pcall(function()
+    local cam = workspace.CurrentCamera
+    if cam then
+        connect(cam:GetPropertyChangedSignal("ViewportSize"), refreshUiScale)
+    end
+    connect(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+        task.wait()
+        refreshUiScale()
+        local cam2 = workspace.CurrentCamera
+        if cam2 then
+            connect(cam2:GetPropertyChangedSignal("ViewportSize"), refreshUiScale)
+        end
+    end)
+end)
 
 -- cabeçalho
 local header = make("Frame", { Size = UDim2.new(1, 0, 0, 72), BackgroundTransparency = 1 }, window)
@@ -1436,7 +1587,7 @@ make("TextLabel", {
 make("Frame", { Size = UDim2.fromOffset(1, 40), Position = UDim2.fromOffset(72, 16), BackgroundColor3 = C.stroke, BorderSizePixel = 0 }, header)
 local title = label(header, "Observation Farm", 19, C.text, true)
 title.Position, title.Size = UDim2.fromOffset(86, 14), UDim2.fromOffset(180, 24)
-local subtitle = label(header, "Zzk · G para ocultar", 12, C.sub)
+local subtitle = label(header, "ZzkHub · G para ocultar", 12, C.sub)
 subtitle.Position, subtitle.Size = UDim2.fromOffset(86, 38), UDim2.fromOffset(200, 18)
 
 local function headerButton(text, x, onClick)
@@ -1583,6 +1734,25 @@ end, function(v)
     if Settings.autoTeam then task.spawn(joinTeam) end
 end)
 
+local kenRow = make("Frame", {
+    Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1, LayoutOrder = 900,
+}, cfg)
+make("UIPadding", { PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16) }, kenRow)
+kenLabel = make("TextLabel", {
+    Size = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1,
+    Text = "Ken: —/5000",
+    TextSize = 14,
+    TextColor3 = C.sub,
+    Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    TextTruncate = Enum.TextTruncate.AtEnd,
+}, kenRow)
+task.defer(function()
+    pollKenStatus(true)
+    updateKenLabel()
+end)
+
 section("Automático")
 local auto = card()
 toggleRow(auto, "Entrar no jogo automaticamente", "autoTeam", function(on)
@@ -1611,14 +1781,13 @@ statusLabel = make("TextLabel", {
     TextColor3 = C.sub, Font = Enum.Font.GothamMedium, TextTruncate = Enum.TextTruncate.AtEnd,
 }, window)
 
-local minimized = false
 local function resizeWindow(h)
-    TweenService:Create(window, TweenInfo.new(0.18, Enum.EasingStyle.Quad), { Size = UDim2.fromOffset(380, h) }):Play()
+    TweenService:Create(window, TweenInfo.new(0.18, Enum.EasingStyle.Quad), { Size = UDim2.fromOffset(BASE_W, h) }):Play()
 end
 headerButton("–", -90, function()
     minimized = not minimized
     body.Visible, statusLabel.Visible = not minimized, not minimized
-    resizeWindow(minimized and 72 or 540)
+    resizeWindow(minimized and 72 or BASE_H)
 end)
 
 local function cleanup()
