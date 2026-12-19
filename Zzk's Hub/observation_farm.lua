@@ -14,7 +14,7 @@ local VIM = game:GetService("VirtualInputManager")
 local Collection = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
--- Auto-execute pode rodar antes do LocalPlayer existir.
+
 local lp = Players.LocalPlayer
 if not lp then
     local ok, plr = pcall(function()
@@ -27,52 +27,34 @@ if not lp then
     lp = Players.LocalPlayer
 end
 
--- Auto-execute pode rodar antes do Blox Fruits criar Remotes.
--- Nunca trava o script inteiro no boot (senão a GUI não sobe).
 local CommF = nil
 local function getCommF()
-    if CommF and CommF.Parent then
-        return CommF
-    end
+    if CommF and CommF.Parent then return CommF end
     local remotes = RS:FindFirstChild("Remotes") or RS:WaitForChild("Remotes", 5)
-    if not remotes then
-        return nil
-    end
+    if not remotes then return nil end
     CommF = remotes:FindFirstChild("CommF_") or remotes:WaitForChild("CommF_", 5)
     return CommF
 end
 
 local function invokeCommF(...)
     local remote = getCommF()
-    if not remote then
-        return nil
-    end
+    if not remote then return nil end
     local args = table.pack(...)
     local ok, a, b, c, d = pcall(function()
         return remote:InvokeServer(table.unpack(args, 1, args.n))
     end)
-    if ok then
-        return a, b, c, d
-    end
+    if ok then return a, b, c, d end
     return nil
 end
 
--- Espera leve pro jogo carregar sem matar o script se demorar
 task.spawn(function()
     local t0 = tick()
-    while not game:IsLoaded() and tick() - t0 < 60 do
-        task.wait(0.2)
-    end
+    while not game:IsLoaded() and tick() - t0 < 60 do task.wait(0.2) end
     local pg = lp:FindFirstChild("PlayerGui")
     t0 = tick()
-    while pg and pg:FindFirstChild("LoadingScreen") and tick() - t0 < 30 do
-        task.wait(0.3)
-    end
-    -- resolve CommF em background
+    while pg and pg:FindFirstChild("LoadingScreen") and tick() - t0 < 30 do task.wait(0.3) end
     for _ = 1, 60 do
-        if getCommF() then
-            break
-        end
+        if getCommF() then break end
         task.wait(1)
     end
 end)
@@ -108,11 +90,10 @@ local function setStatus(text)
     if statusLabel then statusLabel.Text = text end
 end
 
--- Ken (Observation) progress via KenTalk Status + limite de tempo no server
 local kenState = { value = 0, lastPoll = 0, v2Done = false }
-local kenLabel -- UI topo
+local kenLabel
 local serverSession = { jobId = tostring(game.JobId), entered = tick() }
-local hopBlacklist = {} -- jobIds que deram 773 / falharam
+local hopBlacklist = {}
 
 local function refreshServerSession()
     local jid = tostring(game.JobId)
@@ -130,13 +111,8 @@ local function serverElapsed()
 end
 
 local function serverTimeLimitReached()
-    -- hop de 2 min só no farm de Ken (<5k). em V2 não hopa por tempo
-    if not Settings.hop or not Settings.farm then
-        return false
-    end
-    if (kenState.value or 0) >= 5000 then
-        return false
-    end
+    if not Settings.hop or not Settings.farm then return false end
+    if (kenState.value or 0) >= 5000 then return false end
     local limit = tonumber(Settings.maxServerSec) or 120
     return serverElapsed() >= limit
 end
@@ -155,9 +131,7 @@ local function updateKenLabel()
 end
 
 local function pollKenStatus(force)
-    if not force and (tick() - kenState.lastPoll) < 2 then
-        return kenState.value
-    end
+    if not force and (tick() - kenState.lastPoll) < 2 then return kenState.value end
     kenState.lastPoll = tick()
     local raw = invokeCommF("KenTalk", "Status")
     if raw ~= nil then
@@ -167,7 +141,6 @@ local function pollKenStatus(force)
     return kenState.value
 end
 
--- status do rodapé: ação + tempo; Ken fica no label do topo
 local function statusWithKen(msg)
     local left = math.max(0, (tonumber(Settings.maxServerSec) or 120) - serverElapsed())
     if Settings.hop and Settings.farm and (kenState.value or 0) < 5000 then
@@ -178,12 +151,9 @@ local function statusWithKen(msg)
     updateKenLabel()
 end
 
--- ao bater 5k: desliga farm+hop e liga só V2
 local function switchToV2AtCap()
     local ken = kenState.value or 0
-    if ken < 5000 or kenState.v2Done then
-        return false
-    end
+    if ken < 5000 or kenState.v2Done then return false end
     if Settings.farm or Settings.hop then
         Settings.farm = false
         Settings.hop = false
@@ -193,16 +163,12 @@ local function switchToV2AtCap()
     if not Settings.v2 then
         Settings.v2 = true
         saveSettings()
-        -- setFarm pode não existir ainda no parse; runners liga no fim
-        if type(setFarm) == "function" then
-            setFarm("v2", true)
-        end
+        if type(setFarm) == "function" then setFarm("v2", true) end
     end
     return true
 end
 
-
--- ===================== auxiliares portadas do hub =====================
+-- ===================== auxiliares =====================
 local function IsMobAlive(m)
     return m and m.Parent and m:FindFirstChild("HumanoidRootPart") and m:FindFirstChildWhichIsA("Humanoid")
         and m.Humanoid.Health > 0 or false
@@ -221,9 +187,7 @@ local function chooseTeamGui()
     for _, mainName in ipairs({ "Main (minimal)", "Main" }) do
         local main = pg:FindFirstChild(mainName)
         local choose = main and main:FindFirstChild("ChooseTeam")
-        if choose then
-            return choose
-        end
+        if choose then return choose end
     end
     return nil
 end
@@ -236,11 +200,8 @@ local function chooseTeamVisible()
     return parent ~= nil and parent:IsA("GuiObject") and parent.Visible and gui.Visible ~= false
 end
 
--- Tela de time ainda bloqueia spawn: sem personagem + ChooseTeam existe
 local function needsTeamSelect()
-    if myRoot() then
-        return false
-    end
+    if myRoot() then return false end
     return chooseTeamGui() ~= nil
 end
 
@@ -338,7 +299,7 @@ local function pressKey(key)
     VIM:SendKeyEvent(false, key, false, game)
 end
 
--- ===================== movimento (reescrita enxuta do toTarget) =====================
+-- ===================== movimento =====================
 local mover = { goal = nil, active = false, tagUntil = 0 }
 
 local function tagTeleporting()
@@ -368,7 +329,6 @@ local function stopMover()
     if Collection:HasTag(lp, "Teleporting") then Collection:RemoveTag(lp, "Teleporting") end
 end
 
--- toTarget(cframe, close): perto (<150, ou <8 em "close") teleporta direto; longe, anda em passos.
 local function toTarget(cf, close)
     if typeof(cf) ~= "CFrame" then return end
     local c = lp.Character
@@ -435,16 +395,12 @@ connect(RunService.Stepped, function()
     end
 end)
 
--- ===================== combate (portado: attackMelee / UseFruitM1) =====================
+-- ===================== combate =====================
 local Net, CombatUtil, MouseMod, RegisterAttack, RegisterHit
 local function ensureCombat()
-    if RegisterAttack and RegisterHit and CombatUtil then
-        return true
-    end
+    if RegisterAttack and RegisterHit and CombatUtil then return true end
     local ok = pcall(function()
-        if not RS:FindFirstChild("Modules") then
-            RS:WaitForChild("Modules", 5)
-        end
+        if not RS:FindFirstChild("Modules") then RS:WaitForChild("Modules", 5) end
         Net = Net or require(RS.Modules.Net)
         CombatUtil = CombatUtil or require(RS.Modules.CombatUtil)
         pcall(function() MouseMod = MouseMod or require(RS.Mouse) end)
@@ -453,7 +409,6 @@ local function ensureCombat()
     end)
     return ok and RegisterAttack ~= nil and CombatUtil ~= nil
 end
--- tenta cedo, sem travar
 task.spawn(ensureCombat)
 
 local HIT_LIMBS = {
@@ -568,8 +523,7 @@ local function ClickM1(mob, big)
     attackMelee(big and 80 or 30)
 end
 
--- ===================== trocar de servidor =====================
--- Jobid por conta (3 contas no mesmo executor não se bloqueiam)
+-- ===================== logging / IO =====================
 local JOBFILE = FOLDER .. "/Jobid_" .. (lp and lp.Name or "unknown") .. ".json"
 local LOGFILE = FOLDER .. "/ObsLog_" .. (lp and lp.Name or "unknown") .. ".txt"
 local logBuf = {}
@@ -577,30 +531,20 @@ local logBuf = {}
 local function obsLog(msg, alsoStatus)
     local line = string.format("[%s] %s", os.date("%H:%M:%S"), tostring(msg))
     table.insert(logBuf, line)
-    while #logBuf > 250 do
-        table.remove(logBuf, 1)
-    end
+    while #logBuf > 250 do table.remove(logBuf, 1) end
     pcall(function()
         if not isfolder(FOLDER) then makefolder(FOLDER) end
         writefile(LOGFILE, table.concat(logBuf, "\n") .. "\n")
     end)
-    pcall(function()
-        warn("[ObsFarm] " .. tostring(msg))
-    end)
-    if alsoStatus then
-        statusWithKen(tostring(msg))
-    end
+    pcall(function() warn("[ObsFarm] " .. tostring(msg)) end)
+    if alsoStatus then statusWithKen(tostring(msg)) end
 end
 
 math.randomseed(math.floor(os.clock() * 1000) + os.time() + (#(lp and lp.Name or "") * 97))
 
 local function loadVisited()
-    local ok, data = pcall(function()
-        return HttpService:JSONDecode(readfile(JOBFILE))
-    end)
-    if ok and type(data) == "table" then
-        return data
-    end
+    local ok, data = pcall(function() return HttpService:JSONDecode(readfile(JOBFILE)) end)
+    if ok and type(data) == "table" then return data end
     return {}
 end
 
@@ -613,48 +557,31 @@ end
 
 local function visitedCount(visited)
     local n = 0
-    for _ in pairs(visited) do
-        n += 1
-    end
+    for _ in pairs(visited) do n += 1 end
     return n
 end
 
+-- ===================== HTTP helpers (fallback) =====================
 local function httpGetBody(url)
     local body
     local attempts = {}
     local function try(name, fn)
         local ok, res = pcall(fn)
-        if ok and type(res) == "string" and #res > 10 then
-            body = res
-            return true
-        end
+        if ok and type(res) == "string" and #res > 10 then body = res return true end
         if ok and type(res) == "table" then
             local b = res.Body or res.body or res.Data
-            if type(b) == "string" and #b > 10 then
-                body = b
-                return true
-            end
+            if type(b) == "string" and #b > 10 then body = b return true end
         end
         table.insert(attempts, name .. "=" .. tostring(ok and "empty" or res):sub(1, 40))
         return false
     end
-    try("HttpGet", function()
-        return game:HttpGet(url)
-    end)
+    try("HttpGet", function() return game:HttpGet(url) end)
     if body then return body, nil end
-    try("HttpGetAsync", function()
-        return game:HttpGetAsync(url)
-    end)
+    try("HttpGetAsync", function() return game:HttpGetAsync(url) end)
     if body then return body, nil end
-    local req = (syn and syn.request)
-        or (http and http.request)
-        or (fluxus and fluxus.request)
-        or request
-        or http_request
+    local req = (syn and syn.request) or (http and http.request) or (fluxus and fluxus.request) or request or http_request
     if type(req) == "function" then
-        try("request", function()
-            return req({ Url = url, Method = "GET" })
-        end)
+        try("request", function() return req({ Url = url, Method = "GET" }) end)
     end
     if body then return body, nil end
     return nil, table.concat(attempts, "; ")
@@ -662,124 +589,61 @@ end
 
 local function pushCandidate(list, seen, id, visited)
     id = tostring(id or "")
-    if id == "" or id == tostring(game.JobId) or visited[id] or seen[id] then
-        return
-    end
+    if id == "" or id == tostring(game.JobId) or visited[id] or seen[id] then return end
     seen[id] = true
     table.insert(list, id)
 end
 
--- como o Banana: ignora servidor cheio (Count <= MaxPlayers-2). Sem Count no registro, não filtra.
 local function serverHasRoom(info)
     if type(info) ~= "table" or type(info.Count) ~= "number" then return true end
     return info.Count <= (Players.MaxPlayers or 12) - 2
 end
 
-local function shapeOf(v)
-    if type(v) ~= "table" then return typeof(v) .. ":" .. tostring(v):sub(1, 40) end
-    local out, n = {}, 0
-    for k, x in pairs(v) do
-        n += 1
-        if n > 8 then break end
-        out[#out + 1] = tostring(k) .. "=" .. typeof(x) .. (type(x) ~= "table" and (":" .. tostring(x):sub(1, 24)) or "")
-    end
-    return "{" .. table.concat(out, ", ") .. "}"
-end
-
--- __ServerBrowser:InvokeServer(page) → mapa/array de jobIds
+-- ===================== fallback: browser / api pública =====================
 local function collectFromBrowser(visited, limit)
-    limit = limit or 50
+    limit = limit or 30
     local browser = RS:FindFirstChild("__ServerBrowser")
         or (RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("__ServerBrowser"))
-    if not browser then
-        obsLog("browser: __ServerBrowser nil")
-        return {}
-    end
+    if not browser then return {} end
     local candidates, seen = {}, {}
-    local pagesOk = 0
-    local shapeLogged, fullSkipped = false, 0
-    for page = 1, 40 do
-        local ok, list = pcall(function()
-            return browser:InvokeServer(page)
-        end)
-        if not ok then
-            obsLog("browser page " .. page .. " err: " .. tostring(list):sub(1, 200))
-            break
-        end
-        if type(list) ~= "table" then
-            obsLog("browser page " .. page .. " not table: " .. type(list))
-            break
-        end
+    for page = 1, 10 do
+        local ok, list = pcall(function() return browser:InvokeServer(page) end)
+        if not ok or type(list) ~= "table" then break end
         local pageCount = 0
-        -- mapa jobId -> info
         for jobId, info in pairs(list) do
             pageCount += 1
-            if not shapeLogged then
-                shapeLogged = true
-                obsLog("browser shape: " .. typeof(jobId) .. " -> " .. shapeOf(info))
-            end
-            if not serverHasRoom(info) then
-                fullSkipped += 1
-            elseif type(jobId) == "number" and type(info) == "table" and info.id then
-                pushCandidate(candidates, seen, info.id, visited)
-            elseif type(info) == "table" and (info.id or info.jobId or info.JobId) then
-                pushCandidate(candidates, seen, info.id or info.jobId or info.JobId, visited)
-            else
-                pushCandidate(candidates, seen, jobId, visited)
-            end
-            if #candidates >= limit then
-                obsLog(string.format("browser: %d candidates (page %d)", #candidates, page))
-                return candidates
-            end
-        end
-        -- array puro
-        if pageCount == 0 and #list > 0 then
-            for i = 1, #list do
-                local e = list[i]
-                if type(e) == "string" or type(e) == "number" then
-                    pushCandidate(candidates, seen, e, visited)
-                elseif type(e) == "table" and serverHasRoom(e) then
-                    pushCandidate(candidates, seen, e.id or e.jobId or e.JobId, visited)
-                end
-                if #candidates >= limit then
-                    return candidates
+            if serverHasRoom(info) then
+                if type(info) == "table" and info.id then
+                    pushCandidate(candidates, seen, info.id, visited)
+                elseif type(info) == "table" and (info.jobId or info.JobId) then
+                    pushCandidate(candidates, seen, info.jobId or info.JobId, visited)
+                else
+                    pushCandidate(candidates, seen, jobId, visited)
                 end
             end
-            pageCount = #list
+            if #candidates >= limit then return candidates end
         end
-        if pageCount == 0 then
-            break
-        end
-        pagesOk += 1
+        if pageCount == 0 then break end
         task.wait(0.05)
     end
-    obsLog(string.format("browser: %d candidates em %d pages (%d cheios ignorados)", #candidates, pagesOk, fullSkipped))
     return candidates
 end
 
 local function collectFromPublicApi(visited, limit)
-    limit = limit or 50
+    limit = limit or 30
     local candidates, seen = {}, {}
     local placeId = game.PlaceId
     for _, sort in ipairs({ "Asc", "Desc" }) do
         local cursor = nil
-        for page = 1, 6 do
+        for page = 1, 3 do
             local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100"):format(placeId, sort)
             if cursor and cursor ~= "" and cursor ~= "null" then
                 url = url .. "&cursor=" .. HttpService:UrlEncode(tostring(cursor))
             end
             local body, err = httpGetBody(url)
-            if not body then
-                obsLog("api " .. sort .. " fail: " .. tostring(err):sub(1, 60))
-                break
-            end
-            local okJson, data = pcall(function()
-                return HttpService:JSONDecode(body)
-            end)
-            if not okJson or type(data) ~= "table" or type(data.data) ~= "table" then
-                obsLog("api " .. sort .. " json ruim: " .. tostring(body):sub(1, 40))
-                break
-            end
+            if not body then break end
+            local okJson, data = pcall(function() return HttpService:JSONDecode(body) end)
+            if not okJson or type(data) ~= "table" or type(data.data) ~= "table" then break end
             for _, server in ipairs(data.data) do
                 local id = server and server.id and tostring(server.id)
                 if id then
@@ -787,55 +651,28 @@ local function collectFromPublicApi(visited, limit)
                     local maxPlayers = tonumber(server.maxPlayers) or 12
                     if maxPlayers == 0 or playing < maxPlayers then
                         pushCandidate(candidates, seen, id, visited)
-                        if #candidates >= limit then
-                            obsLog("api: " .. #candidates .. " candidates")
-                            return candidates
-                        end
+                        if #candidates >= limit then return candidates end
                     end
                 end
             end
             cursor = data.nextPageCursor
-            if not cursor or cursor == "" or cursor == "null" then
-                break
-            end
+            if not cursor or cursor == "" or cursor == "null" then break end
             task.wait(0.08)
         end
-        if #candidates >= limit then
-            break
-        end
+        if #candidates >= limit then break end
     end
-    obsLog("api: " .. #candidates .. " candidates total")
     return candidates
 end
 
 local function pickServer(visited)
-    -- aplica blacklist atual
-    for id, untilT in pairs(hopBlacklist) do
-        if type(untilT) == "number" and untilT > tick() then
-            visited[id] = true
-        elseif type(untilT) == "number" then
-            hopBlacklist[id] = nil
-        end
-    end
-    local candidates = collectFromBrowser(visited, 50)
+    local candidates = collectFromBrowser(visited, 30)
+    if #candidates == 0 then candidates = collectFromPublicApi(visited, 30) end
     if #candidates == 0 then
-        obsLog("pick: browser vazio → API pública")
-        candidates = collectFromPublicApi(visited, 50)
+        candidates = collectFromBrowser({}, 30)
+        if #candidates == 0 then candidates = collectFromPublicApi({}, 30) end
     end
-    -- se ainda vazio por causa de visited cheio, tenta ignorando visited
-    if #candidates == 0 then
-        obsLog("pick: vazio com visited=" .. visitedCount(visited) .. " → retry sem filtro")
-        candidates = collectFromBrowser({}, 50)
-        if #candidates == 0 then
-            candidates = collectFromPublicApi({}, 50)
-        end
-    end
-    if #candidates == 0 then
-        obsLog("pick: nenhum servidor (browser+api)")
-        return nil, "empty"
-    end
+    if #candidates == 0 then return nil, "empty" end
     local pick = candidates[math.random(1, #candidates)]
-    obsLog("pick: " .. tostring(pick):sub(1, 12) .. "... de " .. #candidates)
     return pick, "ok"
 end
 
@@ -843,17 +680,12 @@ local hopConns = {}
 local lastHop = { target = nil, at = 0, failedAt = 0 }
 local function noteHopFailure(kind, msg)
     obsLog("Hop erro [" .. kind .. "]: " .. tostring(msg):sub(1, 300), true)
-    if lastHop.target and tick() - lastHop.at < 30 then
-        hopBlacklist[lastHop.target] = tick() + 600
-        lastHop.failedAt = tick()
-    end
+    lastHop.failedAt = tick()
 end
 pcall(function()
     table.insert(hopConns, GuiService.ErrorMessageChanged:Connect(function()
         local msg = GuiService:GetErrorMessage()
-        if msg and msg ~= "" then
-            noteHopFailure("GuiService/" .. tostring(GuiService:GetErrorType()), msg)
-        end
+        if msg and msg ~= "" then noteHopFailure("GuiService/" .. tostring(GuiService:GetErrorType()), msg) end
     end))
 end)
 pcall(function()
@@ -862,136 +694,127 @@ pcall(function()
     end))
 end)
 
+-- ===================== REJOIN NO MESMO SERVER =====================
+-- Agora o hop é REJOIN: TeleportToPlaceInstance(game.PlaceId, game.JobId, lp)
+-- Se falhar 3 vezes seguidas, cai no fallback (pickServer) pra não travar eterno.
 local hopping = false
+local function RejoinSelf(startJob)
+    local ts = game:GetService("TeleportService")
+    local ok, err = pcall(function()
+        ts:TeleportToPlaceInstance(game.PlaceId, startJob, lp)
+    end)
+    if not ok then
+        obsLog("Rejoin fail pcall: " .. tostring(err):sub(1, 200), true)
+        return false
+    end
+    return true
+end
+
 local function HopServer(delaySec)
     if hopping then
         obsLog("HopServer: já em hop, ignora chamada")
         return
     end
-    -- com Ken 5k não hopa (missão V2)
     if (pollKenStatus(false) or 0) >= 5000 then
         obsLog("HopServer: Ken>=5k, hop cancelado")
         return
     end
-    if not Settings.hop or not Settings.farm then
-        return
-    end
+    if not Settings.hop or not Settings.farm then return end
+
     hopping = true
     local retry = delaySec or 2
     local tries = 0
+    local selfTries = 0
     local startJob = tostring(game.JobId)
-    obsLog("HopServer start job=" .. startJob:sub(1, 10), true)
+    obsLog("Rejoin start job=" .. startJob:sub(1, 10), true)
+
     while alive and Settings.hop and Settings.farm and (kenState.value or 0) < 5000 do
         tries += 1
         if tostring(game.JobId) ~= startJob then
-            obsLog("Hop: JobId mudou — sucesso", true)
+            obsLog("Rejoin: JobId mudou — sucesso", true)
             break
         end
-        statusWithKen("Hop: procurando (" .. tries .. ")")
-        local visited = loadVisited()
-        -- mescla blacklist de falhas (773 etc)
-        for id, untilT in pairs(hopBlacklist) do
-            if type(untilT) == "number" and untilT > tick() then
-                visited[id] = true
-            end
-        end
-        if visitedCount(visited) > 120 then
-            obsLog("Hop: visited grande, limpa (mantém blacklist)")
-            visited = {}
-            for id, untilT in pairs(hopBlacklist) do
-                if type(untilT) == "number" and untilT > tick() then
-                    visited[id] = true
-                end
-            end
-            saveVisited(visited)
-        end
-        local target = select(1, pickServer(visited))
-        if not target then
-            obsLog("Hop: sem candidatos try=" .. tries, true)
-            statusWithKen("Hop: sem candidatos — rejoin")
-            -- a cada 3 falhas sem lista: rejoin no mesmo job (refresh)
-            -- a cada 6: tenta Teleport do place (server aleatório da mesma place)
-            local ts = game:GetService("TeleportService")
-            if tries % 6 == 0 then
-                obsLog("Hop: fallback Teleport(placeId) try=" .. tries)
-                pcall(function()
-                    ts:Teleport(game.PlaceId, lp)
-                end)
-            else
-                obsLog("Hop: rejoin mesmo JobId=" .. startJob:sub(1, 10))
-                pcall(function()
-                    ts:TeleportToPlaceInstance(game.PlaceId, startJob, lp)
-                end)
-            end
-            for _ = 1, 10 do
-                if tostring(game.JobId) ~= startJob then break end
-                task.wait(0.5)
-            end
-            if tostring(game.JobId) ~= startJob then
-                obsLog("Hop: saiu após rejoin/teleport", true)
-                break
-            end
-            -- limpa visited pra próxima rodada de busca
-            if tries % 3 == 0 then
-                saveVisited({})
-                obsLog("Hop: visited limpo após sem candidatos")
-            end
-            task.wait(retry + 1)
-            continue
-        end
-        if hopBlacklist[target] and hopBlacklist[target] > tick() then
-            obsLog("Hop: target na blacklist, skip")
-            visited[target] = true
-            saveVisited(visited)
-            continue
-        end
-        visited[target] = true
-        saveVisited(visited)
-        lastHop.target, lastHop.at = target, tick()
-        statusWithKen("Hop: teleportando...")
-        obsLog("Hop: teleport target=" .. tostring(target):sub(1, 18))
-        local browser = RS:FindFirstChild("__ServerBrowser")
-            or (RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("__ServerBrowser"))
-        local ok, err = pcall(function()
-            if browser then
-                browser:InvokeServer("teleport", target)
-            else
-                game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, target, lp)
-            end
-        end)
+
+        -- REJOIN NO PRÓPRIO SERVER (mesmo JobId)
+        statusWithKen("Rejoin no mesmo server (" .. tries .. ")")
+        lastHop.target, lastHop.at = startJob, tick()
+        lastHop.failedAt = 0
+
+        local ok = RejoinSelf(startJob)
         if not ok then
-            obsLog("Hop fail: " .. tostring(err):sub(1, 300) .. " — blacklist 10min", true)
-            hopBlacklist[target] = tick() + 600
-            task.wait(retry)
-        else
-            -- espera só ~3s; se não saiu, ignora esse server e tenta outro
-            local left = false
-            for _ = 1, 6 do
-                if not alive or not Settings.hop or not Settings.farm then break end
-                if tostring(game.JobId) ~= startJob then
-                    left = true
-                    break
-                end
-                if lastHop.failedAt >= lastHop.at then break end
-                task.wait(0.5)
-            end
-            if left or tostring(game.JobId) ~= startJob then
-                obsLog("Hop ok novo job=" .. tostring(game.JobId):sub(1, 10), true)
+            -- TeleportToPlaceInstance deu erro direto (raro). Tenta Teleport normal
+            -- pra mesma place como fallback do fallback.
+            pcall(function()
+                game:GetService("TeleportService"):Teleport(game.PlaceId, lp)
+            end)
+        end
+
+        -- espera sair do server atual
+        local left = false
+        for _ = 1, 12 do
+            if not alive or not Settings.hop or not Settings.farm then break end
+            if tostring(game.JobId) ~= startJob then
+                left = true
                 break
             end
-            if lastHop.failedAt >= lastHop.at then
-                obsLog("Hop: servidor recusou o teleport, próximo", true)
-                task.wait(0.4)
-                continue
+            if lastHop.failedAt >= lastHop.at then break end
+            task.wait(0.5)
+        end
+
+        if left or tostring(game.JobId) ~= startJob then
+            obsLog("Rejoin ok novo job=" .. tostring(game.JobId):sub(1, 10), true)
+            break
+        end
+
+        if lastHop.failedAt >= lastHop.at then
+            obsLog("Rejoin: servidor recusou (kick/erro) — tentando de novo", true)
+            selfTries += 1
+            task.wait(1)
+        else
+            obsLog("Rejoin: 6s sem sair — tentando de novo", true)
+            selfTries += 1
+            task.wait(retry)
+        end
+
+        -- Se rejoin próprio falhou 3 vezes, aí sim tenta trocar de server como último recurso
+        -- (ex: servidor tá com problema real e não deixa rejoin)
+        if selfTries >= 3 then
+            obsLog("Rejoin: 3 falhas no próprio server — fallback pra trocar", true)
+            local visited = loadVisited()
+            local target = select(1, pickServer(visited))
+            if target then
+                visited[target] = true
+                saveVisited(visited)
+                lastHop.target, lastHop.at = target, tick()
+                local browser = RS:FindFirstChild("__ServerBrowser")
+                    or (RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("__ServerBrowser"))
+                pcall(function()
+                    if browser then
+                        browser:InvokeServer("teleport", target)
+                    else
+                        game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, target, lp)
+                    end
+                end)
+                for _ = 1, 8 do
+                    if tostring(game.JobId) ~= startJob then
+                        obsLog("Fallback hop ok job=" .. tostring(game.JobId):sub(1, 10), true)
+                        left = true
+                        break
+                    end
+                    task.wait(0.5)
+                end
+                if left then break end
+            else
+                obsLog("Fallback hop: sem candidatos", true)
             end
-            obsLog("Hop: 3s sem sair — blacklist server e próximo", true)
-            hopBlacklist[target] = tick() + 600
-            task.wait(0.4)
+            selfTries = 0
+            task.wait(retry)
         end
     end
+
     hopping = false
     refreshServerSession()
-    obsLog("HopServer end")
+    obsLog("Rejoin end")
 end
 
 -- ===================== Farm Observation =====================
@@ -1000,17 +823,12 @@ local function blurOn()
     return blur and blur.Enabled
 end
 
--- hopReady: haki usou e acabou; também hopa se estourar maxServerSec (default 2 min)
 local obs = { used = false, hopReady = false, noHitSince = 0 }
 
 local function forceHopIfNeeded(reason)
-    if not Settings.hop or not Settings.farm then
-        return false
-    end
-    if hopping then
-        return true
-    end
-    obsLog(reason or "Hop forçado", true)
+    if not Settings.hop or not Settings.farm then return false end
+    if hopping then return true end
+    obsLog(reason or "Rejoin forçado", true)
     obs.used, obs.hopReady = false, false
     HopServer()
     refreshServerSession()
@@ -1022,7 +840,6 @@ local function FarmObservation()
     local ken = pollKenStatus(false)
     updateKenLabel()
 
-    -- 5k: para farm/hop e deixa só V2 fazer a missão
     if ken >= 5000 then
         switchToV2AtCap()
         statusWithKen("Ken 5k — Farm off, V2 on")
@@ -1030,9 +847,8 @@ local function FarmObservation()
         return
     end
 
-    -- limite de tempo no server (evita ficar preso quando NPC para de bater)
     if Settings.hop and serverTimeLimitReached() then
-        forceHopIfNeeded("limite 2min no server — hop")
+        forceHopIfNeeded("limite 2min no server — rejoin")
         return
     end
 
@@ -1043,7 +859,6 @@ local function FarmObservation()
     if not anchor then
         statusWithKen(mobName .. " sumiu")
         task.wait(1)
-        -- se ficou sem NPC por tempo demais, hopa
         if Settings.hop and serverTimeLimitReached() then
             forceHopIfNeeded("sem NPC + limite server")
         end
@@ -1058,11 +873,9 @@ local function FarmObservation()
         if not blurOn() then
             local root = myRoot()
             local away = root and (root.Position - anchor.Position).Magnitude >= 40
-            if obs.used and away then
-                obs.hopReady = true
-            end
+            if obs.used and away then obs.hopReady = true end
             if Settings.hop and (obs.hopReady or serverTimeLimitReached()) then
-                forceHopIfNeeded(obs.hopReady and "haki acabou — hop" or "limite server — hop")
+                forceHopIfNeeded(obs.hopReady and "haki acabou — rejoin" or "limite server — rejoin")
             elseif not obs.used then
                 statusWithKen("obs não ligou, retry")
             end
@@ -1072,21 +885,17 @@ local function FarmObservation()
         statusWithKen("treinando " .. mobName)
         if mob then
             local lastAlive = true
-            local stuckT = tick()
             repeat
                 task.wait(0.05)
                 toTarget(anchor.CFrame * CFrame.new(0, 0, 3))
-                -- se o mob morreu, pega outro / sai do loop
                 if not IsMobAlive(mob) then
                     lastAlive = false
                     break
                 end
-                -- se hop on e estoura 2 min no meio do treino, hopa
                 if Settings.hop and serverTimeLimitReached() then
                     forceHopIfNeeded("2min no server durante treino")
                     return
                 end
-                -- atualiza ken de vez em quando no status
                 if tick() - kenState.lastPoll >= 3 then
                     statusWithKen("treinando " .. mobName)
                 end
@@ -1142,13 +951,11 @@ local function ObservationV2()
         task.wait(1)
         return
     end
-    -- V2 não faz nada até Ken 5k (farm observation sobe o ken antes)
     if ken < 5000 then
         setStatus("V2 aguardando Ken 5k (" .. tostring(ken) .. "/5000)")
         task.wait(2)
         return
     end
-    -- garante farm/hop off na missão
     if Settings.farm or Settings.hop then
         Settings.farm, Settings.hop = false, false
         saveSettings()
@@ -1252,14 +1059,12 @@ end
 local runId = { v2 = 0, farm = 0 }
 local runners = { v2 = ObservationV2, farm = FarmObservation }
 
--- Só roda quando a tela de escolha de time sumiu e o personagem existe.
 local function gameReady()
     return not needsTeamSelect() and not chooseTeamVisible() and myRoot() ~= nil
 end
 
 local function anyFarm() return Settings.v2 or Settings.farm end
 
--- observa JobId + Ken; em 5k troca sozinho pro V2
 task.spawn(function()
     local lastJob = tostring(game.JobId)
     while alive do
@@ -1311,8 +1116,7 @@ local function setFarm(key, on)
     end
 end
 
--- ===================== time inicial e Buso (banana hub path + watchdog) =====================
-
+-- ===================== time inicial e Buso =====================
 local function FireButton(button)
     if not button then return end
     pcall(function()
@@ -1327,48 +1131,30 @@ local function FireButton(button)
     end)
 end
 
--- Path banana:
--- PlayerGui["Main (minimal)"].ChooseTeam.Container.Pirates.Frame.TextButton
--- PlayerGui["Main (minimal)"].ChooseTeam.Container.Marines.Frame.TextButton
 local function findTeamButton(side)
     local pg = lp:FindFirstChild("PlayerGui")
     if not pg then return nil, "sem PlayerGui" end
     local notes = {}
     for _, mainName in ipairs({ "Main (minimal)", "Main" }) do
         local main = pg:FindFirstChild(mainName)
-        if not main then
-            table.insert(notes, mainName .. "=nil")
-            continue
-        end
+        if not main then table.insert(notes, mainName .. "=nil") continue end
         local choose = main:FindFirstChild("ChooseTeam")
-        if not choose then
-            table.insert(notes, mainName .. ".ChooseTeam=nil")
-            continue
-        end
+        if not choose then table.insert(notes, mainName .. ".ChooseTeam=nil") continue end
         table.insert(notes, mainName .. ".ChooseTeam.Visible=" .. tostring(choose.Visible))
         local container = choose:FindFirstChild("Container")
-        if not container then
-            table.insert(notes, "Container=nil")
-            continue
-        end
+        if not container then table.insert(notes, "Container=nil") continue end
         local holder = container:FindFirstChild(side)
         if not holder then
             local kids = {}
-            for _, c in ipairs(container:GetChildren()) do
-                table.insert(kids, c.Name)
-            end
+            for _, c in ipairs(container:GetChildren()) do table.insert(kids, c.Name) end
             table.insert(notes, "sem " .. side .. " kids=" .. table.concat(kids, ","))
             continue
         end
         local frame = holder:FindFirstChild("Frame")
         local btn = frame and frame:FindFirstChild("TextButton")
-        if btn and btn:IsA("GuiButton") then
-            return btn, mainName .. ".Container." .. side .. ".Frame.TextButton"
-        end
+        if btn and btn:IsA("GuiButton") then return btn, mainName .. ".Container." .. side .. ".Frame.TextButton" end
         btn = holder:FindFirstChildWhichIsA("GuiButton", true)
-        if btn then
-            return btn, mainName .. ".Container." .. side .. ".*" .. btn.Name
-        end
+        if btn then return btn, mainName .. ".Container." .. side .. ".*" .. btn.Name end
         table.insert(notes, side .. " sem GuiButton")
     end
     return nil, table.concat(notes, " | ")
@@ -1376,10 +1162,8 @@ end
 
 local function pressTeamButton(button)
     if not button then return end
-    -- banana: GuiService + Return
     pcall(FireButton, button)
     task.wait(0.25)
-    -- getconnections (comum em executors)
     if type(getconnections) == "function" then
         for _, sig in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
             local ok, conns = pcall(getconnections, button[sig])
@@ -1411,19 +1195,13 @@ local function pressTeamButton(button)
 end
 
 local function trySetTeamRemote(side)
-    pcall(function()
-        invokeCommF("SetTeam", side)
-    end)
+    pcall(function() invokeCommF("SetTeam", side) end)
 end
 
 local function teamSide()
     local t = Settings.team
-    if t == "Pirate" or t == "Pirates" or t == "Piratas" then
-        return "Pirates"
-    end
-    if t == "Marine" or t == "Marines" or t == "Marinheiros" then
-        return "Marines"
-    end
+    if t == "Pirate" or t == "Pirates" or t == "Piratas" then return "Pirates" end
+    if t == "Marine" or t == "Marines" or t == "Marinheiros" then return "Marines" end
     return nil
 end
 
@@ -1451,7 +1229,6 @@ local function joinTeam()
     joining = true
     setStatus("Watch team: procurando ChooseTeam...")
     local tries = 0
-    -- igual banana: fica batendo até a tela sumir / personagem nascer
     while alive and Settings.autoTeam and tries < 80 do
         if myRoot() and not chooseTeamVisible() then
             setStatus("Time ok / personagem spawnado")
@@ -1462,7 +1239,6 @@ local function joinTeam()
             tries += 1
             task.wait(0.7)
         else
-            -- ainda loading (sem ChooseTeam e sem char)
             setStatus("Aguardando ChooseTeam / loading...")
             tries += 1
             task.wait(0.5)
@@ -1472,7 +1248,6 @@ local function joinTeam()
     joining = false
 end
 
--- watchdog: se depois do hop voltar a tela de time, entra de novo sozinho
 task.spawn(function()
     while alive do
         if Settings.autoTeam and not joining and (needsTeamSelect() or chooseTeamVisible()) then
@@ -1503,7 +1278,6 @@ task.spawn(function()
     end
 end)
 
--- anti-AFK (igual ao hub)
 connect(lp.Idled, function()
     local vu = game:GetService("VirtualUser")
     vu:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
@@ -1533,35 +1307,21 @@ local function label(parent, text, size, color, bold)
     }, parent)
 end
 
--- Cria a GUI com retry (auto-execute costuma rodar antes do PlayerGui/CoreGui aceitar parent).
 local screen
 local function tryCreateScreen()
     local parents = {}
     local function add(p)
-        if typeof(p) == "Instance" then
-            table.insert(parents, p)
-        end
+        if typeof(p) == "Instance" then table.insert(parents, p) end
     end
-    pcall(function()
-        if type(gethui) == "function" then add(gethui()) end
-    end)
+    pcall(function() if type(gethui) == "function" then add(gethui()) end end)
     pcall(function() add(game:GetService("CoreGui")) end)
     pcall(function()
         if lp then add(lp:FindFirstChild("PlayerGui") or lp:FindFirstChildOfClass("PlayerGui")) end
     end)
-    -- alguns executors
-    pcall(function()
-        if type(get_hidden_gui) == "function" then add(get_hidden_gui()) end
-    end)
-    pcall(function()
-        if type(gethui) ~= "function" and game:GetService("CoreGui") then
-            add(game:GetService("CoreGui"))
-        end
-    end)
+    pcall(function() if type(get_hidden_gui) == "function" then add(get_hidden_gui()) end end)
 
     for _, parent in ipairs(parents) do
         local okGui, gui = pcall(function()
-            -- limpa UI antiga no mesmo parent
             local old = parent:FindFirstChild("ObservationFarmUI")
             if old then old:Destroy() end
             local g = Instance.new("ScreenGui")
@@ -1570,47 +1330,35 @@ local function tryCreateScreen()
             g.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
             g.DisplayOrder = 999999
             g.IgnoreGuiInset = true
-            pcall(function()
-                if syn and syn.protect_gui then syn.protect_gui(g) end
-            end)
-            pcall(function()
-                if protect_gui then protect_gui(g) end
-            end)
+            pcall(function() if syn and syn.protect_gui then syn.protect_gui(g) end end)
+            pcall(function() if protect_gui then protect_gui(g) end end)
             g.Parent = parent
             return g
         end)
-        if okGui and gui and gui.Parent then
-            return gui
-        end
-        if okGui and gui then
-            pcall(function() gui:Destroy() end)
-        end
+        if okGui and gui and gui.Parent then return gui end
+        if okGui and gui then pcall(function() gui:Destroy() end) end
     end
     return nil
 end
 
 do
     local lastMsg = 0
-    for attempt = 1, 90 do -- ~45s
+    for attempt = 1, 90 do
         screen = tryCreateScreen()
         if screen then
-            pcall(function()
-                warn("[ObsFarm] GUI ok parent=" .. tostring(screen.Parent and screen.Parent.Name) .. " try=" .. attempt)
-            end)
+            pcall(function() warn("[ObsFarm] GUI ok parent=" .. tostring(screen.Parent and screen.Parent.Name) .. " try=" .. attempt) end)
             break
         end
         if tick() - lastMsg > 5 then
             lastMsg = tick()
-            pcall(function()
-                warn("[ObsFarm] GUI ainda nao subiu (try " .. attempt .. ") — aguardando PlayerGui/CoreGui...")
-            end)
+            pcall(function() warn("[ObsFarm] GUI ainda nao subiu (try " .. attempt .. ")") end)
         end
         task.wait(0.5)
     end
 end
 
 if not screen then
-    warn("[ObsFarm] FALHA: nao consegui criar a interface apos varios retries")
+    warn("[ObsFarm] FALHA: nao consegui criar a interface")
     return
 end
 
@@ -1629,7 +1377,6 @@ local uiScale = make("UIScale", { Scale = 1 }, window)
 local minimized = false
 
 local function centerWindow()
-    -- sempre no centro da janela (scale 0.5 / 0.5, offset 0)
     window.AnchorPoint = Vector2.new(0.5, 0.5)
     window.Position = UDim2.fromScale(0.5, 0.5)
 end
@@ -1639,9 +1386,7 @@ local function refreshUiScale()
     local vs = cam and cam.ViewportSize or Vector2.new(1280, 720)
     local targetW = math.clamp(vs.X * 0.30, 200, 360)
     local s = targetW / BASE_W
-    if vs.Y < 700 then
-        s = math.min(s, vs.Y / 900)
-    end
+    if vs.Y < 700 then s = math.min(s, vs.Y / 900) end
     s = math.clamp(s, 0.45, 1.05)
     uiScale.Scale = s
     centerWindow()
@@ -1650,20 +1395,15 @@ centerWindow()
 refreshUiScale()
 pcall(function()
     local cam = workspace.CurrentCamera
-    if cam then
-        connect(cam:GetPropertyChangedSignal("ViewportSize"), refreshUiScale)
-    end
+    if cam then connect(cam:GetPropertyChangedSignal("ViewportSize"), refreshUiScale) end
     connect(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
         task.wait()
         refreshUiScale()
         local cam2 = workspace.CurrentCamera
-        if cam2 then
-            connect(cam2:GetPropertyChangedSignal("ViewportSize"), refreshUiScale)
-        end
+        if cam2 then connect(cam2:GetPropertyChangedSignal("ViewportSize"), refreshUiScale) end
     end)
 end)
 
--- cabeçalho
 local header = make("Frame", { Size = UDim2.new(1, 0, 0, 72), BackgroundTransparency = 1 }, window)
 local icon = make("Frame", { Size = UDim2.fromOffset(42, 42), Position = UDim2.fromOffset(18, 15), BackgroundColor3 = C.accent }, header)
 round(icon, 12)
@@ -1687,7 +1427,6 @@ local function headerButton(text, x, onClick)
     return b
 end
 
--- corpo rolável
 local body = make("ScrollingFrame", {
     Position = UDim2.fromOffset(0, 72), Size = UDim2.new(1, 0, 1, -110), BackgroundTransparency = 1, BorderSizePixel = 0,
     ScrollBarThickness = 4, ScrollBarImageColor3 = C.accent, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -1709,10 +1448,6 @@ local function card()
     outline(f)
     make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, f)
     return f
-end
-
-local function divider(parent)
-    make("Frame", { Size = UDim2.new(1, -24, 0, 1), BackgroundColor3 = C.stroke, BorderSizePixel = 0, LayoutOrder = 0 }, parent)
 end
 
 local rowCount = {}
@@ -1799,7 +1534,6 @@ local function dropdownRow(parent, text, options, key, display, onPick)
     btn.MouseButton1Click:Connect(function() list.Visible = not list.Visible end)
 end
 
--- conteúdo
 section("Configurações")
 local cfg = card()
 dropdownRow(cfg, "Arma", { "Melee", "Sword", "Blox Fruit" }, "weapon", tostring, function(v)
@@ -1810,7 +1544,6 @@ dropdownRow(cfg, "Velocidade do tween", { 200, 250, 300, 350 }, "speed", functio
     Settings.speed = v
     saveSettings()
 end)
-
 dropdownRow(cfg, "Time", { "Pirate", "Marine" }, "team", function(v)
     if v == "Pirate" then return "Piratas" elseif v == "Marine" then return "Marines" end
     return "Selecione"
@@ -1820,7 +1553,6 @@ end, function(v)
     if Settings.autoTeam then task.spawn(joinTeam) end
 end)
 
--- contador de Ken sozinho no canto de cima (fora da janela: a tecla G não esconde)
 local KEN_CORNER = { anchor = Vector2.new(1, 0), pos = UDim2.new(1, -12, 0, 42) }
 local kenCorner = make("Frame", {
     Name = "KenCorner", AnchorPoint = KEN_CORNER.anchor, Position = KEN_CORNER.pos,
@@ -1853,13 +1585,12 @@ section("Farm Observation")
 local farm = card()
 toggleRow(farm, "Auto UP Observation V2", "v2", function(on) setFarm("v2", on) end)
 toggleRow(farm, "Farm Observation", "farm", function(on) setFarm("farm", on) end)
-toggleRow(farm, "Farm Observation [ Hop Server ]", "hop", function(on)
+toggleRow(farm, "Farm Observation [ Rejoin mesmo server ]", "hop", function(on)
     Settings.hop = on
     saveSettings()
-    if on and not Settings.farm then setStatus("Ligue o Farm Observation para usar o Hop Server") end
+    if on and not Settings.farm then setStatus("Ligue o Farm Observation para usar o Rejoin") end
 end)
 
--- rodapé
 statusLabel = make("TextLabel", {
     Size = UDim2.new(1, -36, 0, 30), Position = UDim2.new(0, 18, 1, -38), BackgroundTransparency = 1, Text = "Parado", TextSize = 13,
     TextColor3 = C.sub, Font = Enum.Font.GothamMedium, TextTruncate = Enum.TextTruncate.AtEnd,
@@ -1886,7 +1617,6 @@ end
 headerButton("✕", -50, cleanup)
 env.ObsFarm = { Cleanup = cleanup }
 
--- arrastar pelo cabeçalho
 do
     local dragging, startPos, startMouse
     header.InputBegan:Connect(function(input)
@@ -1905,14 +1635,10 @@ do
     end)
 end
 
--- G oculta/mostra
 connect(UIS.InputBegan, function(input, processed)
     if not processed and input.KeyCode == Enum.KeyCode.G then window.Visible = not window.Visible end
 end)
 
--- ao carregar a interface: procura a tela de time primeiro (se não achar, para)
 if Settings.autoTeam then task.spawn(joinTeam) end
-
--- restaura os toggles que estavam ligados na última sessão
 if Settings.v2 then setFarm("v2", true) end
 if Settings.farm then setFarm("farm", true) end
