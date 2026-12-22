@@ -1,4 +1,3 @@
-
 repeat task.wait() until game:IsLoaded() and game:GetService("Players").LocalPlayer
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
