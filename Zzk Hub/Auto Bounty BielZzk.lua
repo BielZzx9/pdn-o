@@ -497,7 +497,7 @@ local InjectedConfig = (function()
     return cfg
 end)()
 -- Repository-owned copy: the former external endpoint now returns a Discord overlay.
-local UI_SOURCE_URL = "https://raw.githubusercontent.com/BielZzx9/pdn-o/main/Zzk%27s%20Hub/dependencias/BountyWindUI.lua"
+local UI_SOURCE_URL = "https://raw.githubusercontent.com/BielZzx9/pdn-o/main/Zzk%20Hub/dependencias/BountyWindUI.lua"
 local uiOK, WindUI = pcall(function()
     local source = game:HttpGet(UI_SOURCE_URL)
     local chunk, compileError = loadstring(source, "@BountyWindUI")
@@ -1923,7 +1923,7 @@ end
 local HUD = {}
 
 local function SetupHUD()
-local RE_EXECUTE_URL = "https://raw.githubusercontent.com/BielZzx9/pdn-o/main/Zzk%27s%20Hub/Auto%20Bounty%20BielZzk"
+local RE_EXECUTE_URL = "https://raw.githubusercontent.com/BielZzx9/pdn-o/main/Zzk%20Hub/Auto%20Bounty%20BielZzk"
 local SCRIPT_START_TICK = tick()
 local RunTimeCarry = tonumber(getgenv and getgenv().AutoBountyRunTime) or 0
 local BountyBase = nil
