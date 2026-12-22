@@ -1923,7 +1923,7 @@ end
 local HUD = {}
 
 local function SetupHUD()
-local RE_EXECUTE_URL = "https://raw.githubusercontent.com/BielZzx9/pdn-o/main/Zzk%20Hub/Auto%20Bounty%20BielZzk"
+local RE_EXECUTE_URL = "https://raw.githubusercontent.com/BielZzx9/pdn-o/main/Zzk%20Hub/Auto%20Bounty%20BielZzk.lua"
 local SCRIPT_START_TICK = tick()
 local RunTimeCarry = tonumber(getgenv and getgenv().AutoBountyRunTime) or 0
 local BountyBase = nil
