@@ -1854,55 +1854,43 @@ local function GetCombatStatus()
     local mainUI = LocalPlayer:FindFirstChild("PlayerGui") and LocalPlayer.PlayerGui:FindFirstChild("Main")
     local bottomHUD = mainUI and mainUI:FindFirstChild("BottomHUDList")
     local inCombatUI = bottomHUD and bottomHUD:FindFirstChild("InCombat")
-    local inCombatBottom = bottomHUD and bottomHUD:FindFirstChild("InCombatBottom")
 
-    local function collectText(inst)
-        if not inst then return "" end
-        local parts = {}
-        if inst:IsA("TextLabel") or inst:IsA("TextButton") then
-            parts[#parts + 1] = inst.Text or ""
+    if inCombatUI and inCombatUI.Visible then
+        local rawText = ""
+        if inCombatUI:IsA("TextLabel") then
+            rawText = inCombatUI.Text or ""
+        else
+            local childText = inCombatUI:FindFirstChildWhichIsA("TextLabel", true)
+            if childText then rawText = childText.Text or "" end
         end
-        for _, child in ipairs(inst:GetDescendants()) do
-            if child:IsA("TextLabel") or child:IsA("TextButton") then
-                parts[#parts + 1] = child.Text or ""
-            end
-        end
-        return table.concat(parts, " ")
-    end
 
-    local combatVisible = (inCombatUI and inCombatUI.Visible) or (inCombatBottom and inCombatBottom.Visible)
-    if combatVisible then
-        local rawText = collectText(inCombatUI) .. " " .. collectText(inCombatBottom)
         local lowerText = string.lower(rawText)
-
-        -- EN / ZH / PT-BR leave-combat / bounty risk markers
-        local isLeaveRisk = string.find(lowerText, "bounty at risk", 1, true)
-            or string.find(lowerText, "honor at risk", 1, true)
-            or string.find(lowerText, "do not leave", 1, true)
-            or string.find(lowerText, "don't leave", 1, true)
-            or string.find(lowerText, "dont leave", 1, true)
-            or string.find(lowerText, "nao saia", 1, true)
-            or string.find(lowerText, "não saia", 1, true)
-            or string.find(lowerText, "em combate", 1, true)
-            or string.find(lowerText, "in combat", 1, true)
+        -- Only the MAIN InCombat label decides risk.
+        -- Generic "Em Combate" / "In Combat" is OK to hop (original behavior).
+        -- Real risk texts (EN / ZH / PT-BR):
+        local isBountyRisk = string.find(lowerText, "bounty at risk", 1, true)
+            or string.find(lowerText, "recompensa em risco", 1, true)
+            or string.find(lowerText, "recompensa em perigo", 1, true)
             or string.find(lowerText, "賞金", 1, true)
+            or (string.find(lowerText, "bounty", 1, true) and string.find(lowerText, "risk", 1, true))
+            or (string.find(lowerText, "recompensa", 1, true) and (string.find(lowerText, "risco", 1, true) or string.find(lowerText, "perigo", 1, true)))
+
+        local isHonorRisk = string.find(lowerText, "honor at risk", 1, true)
+            or string.find(lowerText, "honra em risco", 1, true)
+            or string.find(lowerText, "honra em perigo", 1, true)
             or string.find(lowerText, "榮譽", 1, true)
             or string.find(lowerText, "军衔", 1, true)
             or string.find(lowerText, "軍銜", 1, true)
+            or (string.find(lowerText, "honor", 1, true) and string.find(lowerText, "risk", 1, true))
+            or (string.find(lowerText, "honra", 1, true) and (string.find(lowerText, "risco", 1, true) or string.find(lowerText, "perigo", 1, true)))
 
-        local isBountyWord = string.find(lowerText, "bounty", 1, true)
-            or string.find(lowerText, "honor", 1, true)
-            or string.find(lowerText, "recompensa", 1, true)
-
-        if IsMarineTeam() and (isLeaveRisk or isBountyWord or IsMarineBountyRiskUI()) then
+        if IsMarineTeam() and (isHonorRisk or IsMarineBountyRiskUI()) then
             return "BountyAtRisk"
         end
-        -- Any visible combat HUD that warns not to leave = hop blocked
-        if isLeaveRisk or isBountyWord then
+        if isBountyRisk or isHonorRisk then
             return "BountyAtRisk"
         end
-        -- Fallback: visible InCombat still blocks hop to avoid losing bounty
-        return "BountyAtRisk"
+        return "InCombatNoRisk"
     end
 
     if IsMarineTeam() and IsMarineBountyRiskUI() then
@@ -2397,15 +2385,7 @@ local function BeginHopMatch()
             if IsBountyAtRisk() then
                 HopPhase = "preparing"
                 HopInterruptedByDanger = true
-            elseif HopPhase == "matching" then
-                HopPhase = "idle"
             end
-            return
-        end
-        -- last check right before teleport
-        if IsBountyAtRisk() then
-            HopPhase = "preparing"
-            HopInterruptedByDanger = true
             return
         end
         local jobId = target.Job or target.job
@@ -2457,32 +2437,20 @@ task.spawn(function()
                 HopPhase = "preparing"
                 HopInterruptedByDanger = true
             elseif tick() >= HopWaitUntil then
-                -- final safety: never match while combat HUD is up
-                if IsBountyAtRisk() then
-                    HopPhase = "preparing"
-                    HopInterruptedByDanger = true
-                else
-                    BeginHopMatch()
-                end
+                BeginHopMatch()
             end
         elseif HopPhase == "matching" and IsBountyAtRisk() then
             HopPhase = "preparing"
             HopInterruptedByDanger = true
-        elseif HopPhase == "preparing" then
-            if IsBountyAtRisk() then
-                HopInterruptedByDanger = true
-                -- keep ascending until combat/bounty risk clears
+        elseif HopPhase == "preparing" and not IsBountyAtRisk() then
+            HopInterruptedByDanger = false
+            if CurrentTarget and not Stay.Armed then
+                HopPhase = "idle"
+            elseif Settings.AutoBounty then
+                HopPhase = "waiting"
+                HopWaitUntil = tick() + HOP_DELAY
             else
-                HopInterruptedByDanger = false
-                if CurrentTarget and not Stay.Armed then
-                    HopPhase = "idle"
-                elseif Settings.AutoBounty then
-                    HopPhase = "waiting"
-                    -- extra settle after risk clears so bounty can lock in
-                    HopWaitUntil = tick() + math.max(HOP_DELAY, 8)
-                else
-                    HopPhase = "idle"
-                end
+                HopPhase = "idle"
             end
         end
     end
