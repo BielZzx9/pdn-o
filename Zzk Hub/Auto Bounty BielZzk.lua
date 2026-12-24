@@ -9,6 +9,19 @@ local CommF = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
 local CommE = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
 
 local LocalPlayer = Players.LocalPlayer
+
+-- Single-instance guard (block a second execution while the first is alive).
+do
+    local env = (getgenv and getgenv()) or _G
+    if env.AutoBountyMainLoaded then
+        warn("[Auto Bounty] Script is already running, do not execute again!")
+        return
+    end
+    env.AutoBountyMainLoaded = true
+    env.AutoBountyMainReady = false
+    env.AutoBountyMainToken = (env.AutoBountyMainToken or 0) + 1
+end
+
 -- Remove the obsolete invitation left by the former interface endpoint.
 local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
 local obsoleteInvite = playerGui and playerGui:FindFirstChild("JoinDiscordOverlay")
@@ -471,10 +484,6 @@ function Localization.SetLanguage(value)
             record.Updating = false
         end
     end
-end
-
-if getgenv and getgenv().AutoBountyMainLoaded and getgenv().AutoBountyMainReady then
-    return
 end
 
 local LastCaughtError = nil
@@ -4499,7 +4508,8 @@ else
 end
 
 
-if getgenv then
-    getgenv().AutoBountyMainLoaded = true
-    getgenv().AutoBountyMainReady = true
+do
+    local env = (getgenv and getgenv()) or _G
+    env.AutoBountyMainLoaded = true
+    env.AutoBountyMainReady = true
 end
