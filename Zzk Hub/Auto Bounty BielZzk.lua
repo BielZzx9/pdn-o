@@ -2127,38 +2127,106 @@ SetupHUD()
 
 local ServerHopCache = { List = nil, Fetching = false }
 
-local function FetchServerList(timeout)
-    local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
-    if not browser then return nil end
-    local servers, pending = {}, 0
-    for page = 1, 100 do
-        pending = pending + 1
-        task.delay(page * 0.02, function()
-            local ok, result = pcall(function() return browser:InvokeServer(page) end)
-            if not ok then
-                local tries = 0
-                repeat
-                    task.wait(0.5)
-                    tries = tries + 1
-                    ok, result = pcall(function() return browser:InvokeServer(page) end)
-                until ok or tries >= 2
+local function HttpGetBody(url)
+    if type(request) == "function" then
+        local res = request({ Url = url, Method = "GET" })
+        return res and res.Body
+    end
+    if type(http_request) == "function" then
+        local res = http_request({ Url = url, Method = "GET" })
+        return res and res.Body
+    end
+    if type(syn) == "table" and type(syn.request) == "function" then
+        local res = syn.request({ Url = url, Method = "GET" })
+        return res and res.Body
+    end
+    return game:HttpGet(url)
+end
+
+local function FetchServerListPublic()
+    local servers = {}
+    local cursor = ""
+    for _ = 1, 5 do
+        local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s"):format(
+            game.PlaceId,
+            cursor ~= "" and ("&cursor=" .. cursor) or ""
+        )
+        local ok, body = pcall(HttpGetBody, url)
+        if not ok or type(body) ~= "string" then break end
+        local decoded
+        ok, decoded = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(body)
+        end)
+        if not ok or type(decoded) ~= "table" or type(decoded.data) ~= "table" then break end
+        for _, s in ipairs(decoded.data) do
+            if type(s) == "table" and s.id and s.id ~= game.JobId then
+                servers[s.id] = {
+                    Region = "Unknown",
+                    Count = tonumber(s.playing) or 0,
+                    Bounty = 0,
+                    Job = s.id,
+                }
             end
-            if ok and type(result) == "table" then
-                for job, info in pairs(result) do
-                    if type(info) == "table" then
-                        servers[job] = {
-                            Region = tostring(info.Region or "Unknown"),
-                            Count = tonumber(info.Count) or 0,
-                            Bounty = tonumber(info.Bounty) or 0
-                        }
-                    end
+        end
+        cursor = decoded.nextPageCursor
+        if type(cursor) ~= "string" or cursor == "" then break end
+    end
+    return servers
+end
+
+local function FetchServerList(timeout)
+    local servers = {}
+    local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
+    if browser then
+        -- post-update: list is returned by InvokeServer("list")
+        local ok, result = pcall(function()
+            return browser:InvokeServer("list")
+        end)
+        if ok and type(result) == "table" then
+            for job, info in pairs(result) do
+                if type(info) == "table" and job ~= game.JobId then
+                    servers[job] = {
+                        Region = tostring(info.Region or "Unknown"),
+                        Count = tonumber(info.Count) or 0,
+                        Bounty = tonumber(info.Bounty) or 0,
+                        Job = job,
+                    }
                 end
             end
-            pending = pending - 1
-        end)
+        end
+        -- legacy page-based fallback
+        if not next(servers) then
+            local pending = 0
+            for page = 1, 30 do
+                pending = pending + 1
+                task.delay(page * 0.02, function()
+                    local ok2, result2 = pcall(function()
+                        return browser:InvokeServer(page)
+                    end)
+                    if ok2 and type(result2) == "table" then
+                        for job, info in pairs(result2) do
+                            if type(info) == "table" and job ~= game.JobId then
+                                servers[job] = {
+                                    Region = tostring(info.Region or "Unknown"),
+                                    Count = tonumber(info.Count) or 0,
+                                    Bounty = tonumber(info.Bounty) or 0,
+                                    Job = job,
+                                }
+                            end
+                        end
+                    end
+                    pending = pending - 1
+                end)
+            end
+            local deadline = tick() + (timeout or 8)
+            while pending > 0 and tick() < deadline do
+                task.wait(0.1)
+            end
+        end
     end
-    local deadline = tick() + (timeout or 20)
-    while pending > 0 and tick() < deadline do task.wait(0.1) end
+    if not next(servers) then
+        servers = FetchServerListPublic()
+    end
     return servers
 end
 
@@ -2181,8 +2249,14 @@ end
 local function MatchRegion(info)
     if not info then return false end
     local want = tostring(Settings.ServerRegion or "")
-    if want == "" or Localization.Source(want) == "随机" then return true end
-    return tostring(info.Region or ""):lower():find(want:lower(), 1, true) ~= nil
+    local source = Localization.Source(want)
+    if want == "" or source == "随机" then return true end
+    local region = tostring(info.Region or ""):lower()
+    local needle = want:lower()
+    if source == "Brazil" or needle == "brazil" or needle == "brasil" then
+        return region:find("brazil", 1, true) ~= nil or region:find("brasil", 1, true) ~= nil
+    end
+    return region:find(needle, 1, true) ~= nil
 end
 
 local function MatchServer(info)
@@ -2288,13 +2362,28 @@ local function BeginHopMatch()
             return
         end
 
-        local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
-        if browser then
-            if not HopActive() or IsBountyAtRisk() or (CurrentTarget and not Stay.Armed) then
-                return
+        if not HopActive() or IsBountyAtRisk() or (CurrentTarget and not Stay.Armed) then
+            return
+        end
+        local jobId = target.Job or target.job
+        if not jobId then
+            for k in pairs(target) do
+                if type(k) == "string" and #k > 20 then jobId = k break end
             end
-            HUD.QueueAutoReExecute()
-            pcall(function() browser:InvokeServer("teleport", target.Job) end)
+        end
+        if type(HUD) == "table" and type(HUD.QueueAutoReExecute) == "function" then
+            pcall(HUD.QueueAutoReExecute, HUD)
+        end
+        local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
+        if browser and jobId then
+            pcall(function() browser:InvokeServer("teleport", jobId) end)
+            pcall(function() browser:InvokeServer("join", jobId) end)
+        end
+        task.wait(1)
+        if jobId and game.JobId ~= jobId then
+            pcall(function()
+                game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer)
+            end)
         end
         task.wait(5)
         HopPhase = "idle"
@@ -2777,7 +2866,15 @@ end
 local function GetSkillUI()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     local main = pg and pg:FindFirstChild("Main")
-    return main and main:FindFirstChild("Skills")
+    if not main then return nil end
+    local layer = main:FindFirstChild("SkillsLayer")
+    if layer then
+        local panel = layer:FindFirstChild("Panel")
+        local skillList = panel and panel:FindFirstChild("SkillList")
+        if skillList then return skillList end
+        return layer
+    end
+    return main:FindFirstChild("Skills")
 end
 
 local function SkillList(weaponTip)
@@ -2813,6 +2910,11 @@ local function SkillFrameReady(frame)
 end
 
 local function FindSkillHolder(ui, tool)
+    if not ui or not tool then return nil end
+    -- post-update SkillsLayer: SkillList already contains Z/X/C for equipped tool
+    if ui:FindFirstChild("Z") or ui:FindFirstChild("X") or ui:FindFirstChild("C") or ui:FindFirstChild("V") or ui:FindFirstChild("F") then
+        return ui
+    end
     local holder = ui:FindFirstChild(tool.Name)
     if holder then return holder end
     local char = LocalPlayer.Character
