@@ -1645,12 +1645,36 @@ connect(lp.Idled, function()
     vu:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
 end)
 
--- ===================== interface =====================
+-- ===================== interface (Neko UI) =====================
+local Tween = TweenService
+local MASCOT_IMAGE = ""
+pcall(function()
+    -- se o executor tiver o png no workspace do script
+    if type(getcustomasset) == "function" and isfile and isfile("Observation Farm/neko-chibi.png") then
+        MASCOT_IMAGE = getcustomasset("Observation Farm/neko-chibi.png")
+    end
+end)
+
 local C = {
-    bg = Color3.fromRGB(12, 12, 18), card = Color3.fromRGB(22, 22, 31), stroke = Color3.fromRGB(44, 44, 60),
-    text = Color3.fromRGB(238, 238, 246), sub = Color3.fromRGB(140, 140, 162), accent = Color3.fromRGB(124, 77, 255),
-    off = Color3.fromRGB(58, 58, 74), field = Color3.fromRGB(17, 17, 25),
+    bg = Color3.fromRGB(17, 16, 23),
+    card = Color3.fromRGB(27, 24, 35),
+    edge = Color3.fromRGB(97, 75, 115),
+    text = Color3.fromRGB(247, 236, 255),
+    sub = Color3.fromRGB(171, 153, 185),
+    purple = Color3.fromRGB(195, 140, 235),
+    pink = Color3.fromRGB(245, 163, 194),
+    off = Color3.fromRGB(66, 61, 76),
+    band = Color3.fromRGB(44, 34, 54),
+    footer = Color3.fromRGB(38, 31, 46),
 }
+
+local uiCons = {}
+local function on(signal, fn)
+    local c = signal:Connect(fn)
+    table.insert(uiCons, c)
+    table.insert(connections, c)
+    return c
+end
 
 local function make(class, props, parent)
     local o = Instance.new(class)
@@ -1658,354 +1682,356 @@ local function make(class, props, parent)
     if parent then o.Parent = parent end
     return o
 end
-local function round(o, r) make("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
-local function outline(o, color) return make("UIStroke", { Color = color or C.stroke, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o) end
-local function label(parent, text, size, color, bold)
+local function round(o, r) make("UICorner", { CornerRadius = UDim.new(0, r or 12) }, o) end
+local function stroke(o, color, thick)
+    return make("UIStroke", { Color = color or C.edge, Thickness = thick or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
+end
+local function text(parent, str, x, y, w, h, size, color, bold)
     return make("TextLabel", {
-        BackgroundTransparency = 1, Text = text, TextSize = size, TextColor3 = color or C.text,
-        Font = bold and Enum.Font.GothamBold or Enum.Font.GothamMedium, TextXAlignment = Enum.TextXAlignment.Left,
+        Text = str,
+        Position = UDim2.fromOffset(x, y),
+        Size = UDim2.fromOffset(w, h),
+        BackgroundTransparency = 1,
+        TextColor3 = color or C.text,
+        Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham,
+        TextSize = size or 13,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextWrapped = true,
+        TextTruncate = Enum.TextTruncate.AtEnd,
     }, parent)
 end
+local function button(parent, str, x, y, w, h)
+    local obj = make("TextButton", {
+        Text = str or "",
+        Position = UDim2.fromOffset(x, y),
+        Size = UDim2.fromOffset(w, h),
+        BackgroundColor3 = C.card,
+        BorderSizePixel = 0,
+        TextColor3 = C.text,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 13,
+        AutoButtonColor = true,
+    }, parent)
+    round(obj, 9)
+    return obj
+end
 
--- Cria a GUI com retry (auto-execute costuma rodar antes do PlayerGui/CoreGui aceitar parent).
+-- parent com retry (executor / PlayerGui / CoreGui)
 local screen
 local function tryCreateScreen()
     local parents = {}
     local function add(p)
-        if typeof(p) == "Instance" then
-            table.insert(parents, p)
-        end
+        if typeof(p) == "Instance" then table.insert(parents, p) end
     end
-    pcall(function()
-        if type(gethui) == "function" then add(gethui()) end
-    end)
+    pcall(function() if type(gethui) == "function" then add(gethui()) end end)
     pcall(function() add(game:GetService("CoreGui")) end)
     pcall(function()
         if lp then add(lp:FindFirstChild("PlayerGui") or lp:FindFirstChildOfClass("PlayerGui")) end
     end)
-    -- alguns executors
-    pcall(function()
-        if type(get_hidden_gui) == "function" then add(get_hidden_gui()) end
-    end)
-    pcall(function()
-        if type(gethui) ~= "function" and game:GetService("CoreGui") then
-            add(game:GetService("CoreGui"))
-        end
-    end)
+    pcall(function() if type(get_hidden_gui) == "function" then add(get_hidden_gui()) end end)
 
     for _, parent in ipairs(parents) do
         local okGui, gui = pcall(function()
-            -- limpa UI antiga no mesmo parent
-            local old = parent:FindFirstChild("ObservationFarmUI")
-            if old then old:Destroy() end
+            for _, name in ipairs({ "ObservationFarmUI", "ObservationNekoPreview", "ObservationNeko" }) do
+                local old = parent:FindFirstChild(name)
+                if old then old:Destroy() end
+            end
             local g = Instance.new("ScreenGui")
-            g.Name = "ObservationFarmUI"
+            g.Name = "ObservationNeko"
             g.ResetOnSpawn = false
-            g.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+            g.ZIndexBehavior = Enum.ZIndexBehavior.Global
             g.DisplayOrder = 999999
             g.IgnoreGuiInset = true
-            pcall(function()
-                if syn and syn.protect_gui then syn.protect_gui(g) end
-            end)
-            pcall(function()
-                if protect_gui then protect_gui(g) end
-            end)
+            pcall(function() if syn and syn.protect_gui then syn.protect_gui(g) end end)
+            pcall(function() if protect_gui then protect_gui(g) end end)
             g.Parent = parent
             return g
         end)
         if okGui and gui and gui.Parent then
             return gui
         end
-        if okGui and gui then
-            pcall(function() gui:Destroy() end)
-        end
+        if okGui and gui then pcall(function() gui:Destroy() end) end
     end
     return nil
 end
 
 do
     local lastMsg = 0
-    for attempt = 1, 90 do -- ~45s
+    for attempt = 1, 90 do
         screen = tryCreateScreen()
         if screen then
             pcall(function()
-                warn("[ObsFarm] GUI ok parent=" .. tostring(screen.Parent and screen.Parent.Name) .. " try=" .. attempt)
+                warn("[ObsFarm] Neko UI ok parent=" .. tostring(screen.Parent and screen.Parent.Name) .. " try=" .. attempt)
             end)
             break
         end
         if tick() - lastMsg > 5 then
             lastMsg = tick()
-            pcall(function()
-                warn("[ObsFarm] GUI ainda nao subiu (try " .. attempt .. ") — aguardando PlayerGui/CoreGui...")
-            end)
+            warn("[ObsFarm] GUI ainda nao subiu (try " .. attempt .. ")")
         end
         task.wait(0.5)
     end
 end
 
 if not screen then
-    warn("[ObsFarm] FALHA: nao consegui criar a interface apos varios retries")
+    warn("[ObsFarm] FALHA: nao consegui criar a Neko UI")
     return
 end
 
-local BASE_W, BASE_H = 340, 500
+local BASE = 560
 local window = make("Frame", {
-    Size = UDim2.fromOffset(BASE_W, BASE_H),
-    AnchorPoint = Vector2.new(0.5, 0.5),
-    Position = UDim2.fromScale(0.5, 0.5),
+    Name = "NekoWindow",
+    Size = UDim2.fromOffset(BASE, BASE),
+    Position = UDim2.new(0.5, -BASE / 2, 0.5, -BASE / 2),
     BackgroundColor3 = C.bg,
+    BorderSizePixel = 0,
     ClipsDescendants = true,
 }, screen)
-round(window, 14)
-outline(window)
+round(window, 18)
+stroke(window, C.purple, 2)
 
 local uiScale = make("UIScale", { Scale = 1 }, window)
-local minimized = false
-
-local function centerWindow()
-    -- sempre no centro da janela (scale 0.5 / 0.5, offset 0)
-    window.AnchorPoint = Vector2.new(0.5, 0.5)
-    window.Position = UDim2.fromScale(0.5, 0.5)
-end
-
 local function refreshUiScale()
     local cam = workspace.CurrentCamera
     local vs = cam and cam.ViewportSize or Vector2.new(1280, 720)
-    local targetW = math.clamp(vs.X * 0.30, 200, 360)
-    local s = targetW / BASE_W
-    if vs.Y < 700 then
-        s = math.min(s, vs.Y / 900)
-    end
-    s = math.clamp(s, 0.45, 1.05)
+    local s = math.clamp(math.min((vs.X - 24) / BASE, (vs.Y - 24) / BASE), 0.45, 1.05)
     uiScale.Scale = s
-    centerWindow()
+    window.Position = UDim2.new(0.5, -BASE * s / 2, 0.5, -BASE * s / 2)
 end
-centerWindow()
 refreshUiScale()
 pcall(function()
     local cam = workspace.CurrentCamera
-    if cam then
-        connect(cam:GetPropertyChangedSignal("ViewportSize"), refreshUiScale)
-    end
-    connect(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+    if cam then on(cam:GetPropertyChangedSignal("ViewportSize"), refreshUiScale) end
+    on(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
         task.wait()
         refreshUiScale()
         local cam2 = workspace.CurrentCamera
-        if cam2 then
-            connect(cam2:GetPropertyChangedSignal("ViewportSize"), refreshUiScale)
+        if cam2 then on(cam2:GetPropertyChangedSignal("ViewportSize"), refreshUiScale) end
+    end)
+end)
+
+-- header + mascote
+local header = make("Frame", {
+    Name = "Header", Size = UDim2.fromOffset(BASE, 112), BackgroundTransparency = 1, Active = true,
+}, window)
+local art = make("ImageLabel", {
+    Name = "NekoMascot",
+    Position = UDim2.fromOffset(10, 1),
+    Size = UDim2.fromOffset(124, 110),
+    Image = MASCOT_IMAGE,
+    ScaleType = Enum.ScaleType.Fit,
+    BackgroundTransparency = 1,
+}, header)
+if MASCOT_IMAGE == "" then
+    text(art, "/\\_/\\", 6, 18, 112, 32, 26, C.pink, true).TextXAlignment = Enum.TextXAlignment.Center
+    text(art, "( =^.^= )", 6, 50, 112, 30, 20, C.purple, true).TextXAlignment = Enum.TextXAlignment.Center
+end
+text(header, "Observation Farm", 140, 25, 320, 30, 23, C.purple, true)
+text(header, "ZzkHub · Neko edition", 141, 57, 280, 20, 12, C.sub)
+local minimizeBtn = button(header, "-", 472, 15, 32, 32); stroke(minimizeBtn)
+local closeBtn = button(header, "X", 513, 15, 32, 32); stroke(closeBtn)
+make("Frame", {
+    Position = UDim2.fromOffset(5, 110), Size = UDim2.fromOffset(550, 2),
+    BorderSizePixel = 0, BackgroundColor3 = C.purple,
+}, header)
+
+local body = make("Frame", {
+    Position = UDim2.fromOffset(16, 126), Size = UDim2.fromOffset(528, 380), BackgroundTransparency = 1,
+}, window)
+
+local function card(name, x, y, w, h)
+    local frame = make("Frame", {
+        Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+        BackgroundColor3 = C.card, BorderSizePixel = 0,
+    }, body)
+    round(frame, 12); stroke(frame)
+    local band = make("Frame", {
+        Position = UDim2.fromOffset(1, 1), Size = UDim2.fromOffset(w - 2, 35),
+        BackgroundColor3 = C.band, BorderSizePixel = 0,
+    }, frame)
+    round(band, 11)
+    text(frame, name, 13, 4, w - 26, 27, 12, C.purple, true)
+    return frame
+end
+
+local configCard = card("CONFIGURAÇÕES", 0, 0, 252, 257)
+local observationCard = card("OBSERVAÇÃO", 0, 269, 252, 111)
+local automaticCard = card("AUTOMÁTICO", 266, 0, 262, 128)
+local farmCard = card("FARM OBSERVATION", 266, 140, 262, 194)
+
+local activePopup
+local function hidePopup()
+    if activePopup then activePopup:Destroy(); activePopup = nil end
+end
+
+local function selector(parent, title, key, values, y, display, onPick)
+    text(parent, title, 13, y, 226, 18, 12, C.text, true)
+    local field = button(parent, "", 13, y + 22, 226, 32); stroke(field)
+    local valueText = text(field, "", 10, 0, 188, 32, 12)
+    text(field, "v", 204, 0, 14, 32, 12, C.sub)
+    local function refresh()
+        valueText.Text = display and display(Settings[key]) or tostring(Settings[key])
+    end
+    refresh()
+    on(field.Activated, function()
+        local wasOpen = activePopup and activePopup.Name == key
+        hidePopup()
+        if wasOpen then return end
+        local popup = make("Frame", {
+            Name = key,
+            Position = UDim2.fromOffset(13, y + 56),
+            Size = UDim2.fromOffset(226, 8 + #values * 30),
+            BackgroundColor3 = C.bg,
+            BorderSizePixel = 0,
+            ZIndex = 20,
+        }, parent)
+        round(popup, 10); stroke(popup, C.purple, 1)
+        activePopup = popup
+        for i, option in ipairs(values) do
+            local item = button(popup, display and display(option) or tostring(option), 6, 4 + (i - 1) * 30, 214, 28)
+            item.ZIndex = 21
+            on(item.Activated, function()
+                Settings[key] = option
+                saveSettings()
+                refresh()
+                hidePopup()
+                if onPick then onPick(option) end
+            end)
         end
     end)
-end)
-
--- cabeçalho
-local header = make("Frame", { Size = UDim2.new(1, 0, 0, 72), BackgroundTransparency = 1 }, window)
-local icon = make("Frame", { Size = UDim2.fromOffset(42, 42), Position = UDim2.fromOffset(18, 15), BackgroundColor3 = C.accent }, header)
-round(icon, 12)
-make("TextLabel", {
-    Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "▲", TextSize = 20, TextColor3 = C.text, Font = Enum.Font.GothamBold,
-}, icon)
-make("Frame", { Size = UDim2.fromOffset(1, 40), Position = UDim2.fromOffset(72, 16), BackgroundColor3 = C.stroke, BorderSizePixel = 0 }, header)
-local title = label(header, "Observation Farm", 19, C.text, true)
-title.Position, title.Size = UDim2.fromOffset(86, 14), UDim2.fromOffset(180, 24)
-local subtitle = label(header, "ZzkHub · G para ocultar", 12, C.sub)
-subtitle.Position, subtitle.Size = UDim2.fromOffset(86, 38), UDim2.fromOffset(200, 18)
-
-local function headerButton(text, x, onClick)
-    local b = make("TextButton", {
-        Size = UDim2.fromOffset(32, 32), Position = UDim2.new(1, x, 0, 20), BackgroundColor3 = C.card, Text = text, TextSize = 16,
-        TextColor3 = C.text, Font = Enum.Font.GothamBold, AutoButtonColor = true,
-    }, header)
-    round(b, 9)
-    outline(b)
-    b.MouseButton1Click:Connect(onClick)
-    return b
+    return refresh
 end
 
--- corpo rolável
-local body = make("ScrollingFrame", {
-    Position = UDim2.fromOffset(0, 72), Size = UDim2.new(1, 0, 1, -110), BackgroundTransparency = 1, BorderSizePixel = 0,
-    ScrollBarThickness = 4, ScrollBarImageColor3 = C.accent, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-}, window)
-make("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, body)
-make("UIPadding", { PaddingLeft = UDim.new(0, 18), PaddingRight = UDim.new(0, 18), PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 10) }, body)
-
-local order = 0
-local function nextOrder() order += 1 return order end
-
-local function section(text)
-    local l = label(body, string.upper(text), 13, C.text, true)
-    l.Size, l.LayoutOrder = UDim2.new(1, 0, 0, 24), nextOrder()
-end
-
-local function card()
-    local f = make("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = C.card, LayoutOrder = nextOrder() }, body)
-    round(f, 12)
-    outline(f)
-    make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, f)
-    return f
-end
-
-local function divider(parent)
-    make("Frame", { Size = UDim2.new(1, -24, 0, 1), BackgroundColor3 = C.stroke, BorderSizePixel = 0, LayoutOrder = 0 }, parent)
-end
-
-local rowCount = {}
-local function newRow(parent, height)
-    rowCount[parent] = (rowCount[parent] or 0) + 1
-    local holder = make("Frame", { Size = UDim2.new(1, 0, 0, height), BackgroundTransparency = 1, LayoutOrder = rowCount[parent] * 2 }, parent)
-    if rowCount[parent] > 1 then
-        make("Frame", {
-            Size = UDim2.new(1, -24, 0, 1), Position = UDim2.fromOffset(12, 0), BackgroundColor3 = C.stroke, BorderSizePixel = 0,
-        }, holder)
-    end
-    return holder
-end
-
-local function toggleRow(parent, text, key, onChange)
-    local row = newRow(parent, 52)
-    local l = label(row, text, 15, C.text, true)
-    l.Position, l.Size = UDim2.fromOffset(16, 0), UDim2.new(1, -110, 1, 0)
-    local pill = make("TextButton", {
-        Size = UDim2.fromOffset(76, 30), Position = UDim2.new(1, -92, 0.5, -15), BackgroundColor3 = C.off, Text = "", AutoButtonColor = false,
-    }, row)
-    round(pill, 15)
-    local stroke = outline(pill)
-    local knob = make("Frame", { Size = UDim2.fromOffset(22, 22), Position = UDim2.fromOffset(4, 4), BackgroundColor3 = Color3.fromRGB(170, 170, 184) }, pill)
-    round(knob, 11)
-    local state = make("TextLabel", {
-        Size = UDim2.fromOffset(36, 30), Position = UDim2.fromOffset(34, 0), BackgroundTransparency = 1, TextSize = 13,
-        Font = Enum.Font.GothamBold, TextColor3 = C.text, Text = "OFF",
-    }, pill)
-    local function paint(on, animate)
-        local info = TweenInfo.new(animate and 0.16 or 0, Enum.EasingStyle.Quad)
-        TweenService:Create(pill, info, { BackgroundColor3 = on and C.accent or C.off }):Play()
-        TweenService:Create(knob, info, {
-            Position = on and UDim2.fromOffset(50, 4) or UDim2.fromOffset(4, 4),
-            BackgroundColor3 = on and C.text or Color3.fromRGB(170, 170, 184),
+local function toggle(parent, title, key, y, height, onChange)
+    height = height or 36
+    text(parent, title, 13, y, 160, height, 13, C.text, true)
+    local control = button(parent, "", 178, y + math.floor((height - 26) / 2), 68, 26)
+    stroke(control)
+    local knob = make("Frame", {
+        Size = UDim2.fromOffset(20, 20),
+        Position = UDim2.fromOffset(3, 3),
+        BackgroundColor3 = Color3.fromRGB(200, 190, 210),
+        BorderSizePixel = 0,
+    }, control)
+    round(knob, 10)
+    local function refresh()
+        local value = Settings[key] and true or false
+        control.BackgroundColor3 = value and C.purple or C.off
+        Tween:Create(knob, TweenInfo.new(0.15), {
+            Position = UDim2.fromOffset(value and 44 or 3, 3),
+            BackgroundColor3 = value and C.text or Color3.fromRGB(200, 190, 210),
         }):Play()
-        state.Text = on and "ON" or "OFF"
-        state.Position = on and UDim2.fromOffset(8, 0) or UDim2.fromOffset(34, 0)
-        stroke.Color = on and C.accent or C.stroke
     end
-    paint(Settings[key], false)
-    pill.MouseButton1Click:Connect(function()
-        local on = not Settings[key]
-        paint(on, true)
-        onChange(on)
+    on(control.Activated, function()
+        local nextVal = not Settings[key]
+        if onChange then
+            onChange(nextVal)
+        else
+            Settings[key] = nextVal
+            saveSettings()
+        end
+        refresh()
     end)
+    refresh()
+    return refresh
 end
 
-local function dropdownRow(parent, text, options, key, display, onPick)
-    local holder = newRow(parent, 52)
-    holder.AutomaticSize = Enum.AutomaticSize.Y
-    holder.Size = UDim2.new(1, 0, 0, 52)
-    make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Center }, holder)
-    local top = make("Frame", { Size = UDim2.new(1, 0, 0, 52), BackgroundTransparency = 1, LayoutOrder = 1 }, holder)
-    local l = label(top, text, 15, C.text, true)
-    l.Position, l.Size = UDim2.fromOffset(16, 0), UDim2.new(1, -190, 1, 0)
-    local btn = make("TextButton", {
-        Size = UDim2.fromOffset(150, 34), Position = UDim2.new(1, -166, 0.5, -17), BackgroundColor3 = C.field, Text = "",
-        AutoButtonColor = false,
-    }, top)
-    round(btn, 10)
-    outline(btn)
-    local shown = label(btn, display(Settings[key]), 14, C.text)
-    shown.Position, shown.Size = UDim2.fromOffset(12, 0), UDim2.new(1, -34, 1, 0)
-    make("TextLabel", {
-        Size = UDim2.fromOffset(24, 34), Position = UDim2.new(1, -28, 0, 0), BackgroundTransparency = 1, Text = "▾", TextSize = 16,
-        TextColor3 = C.sub, Font = Enum.Font.GothamBold,
-    }, btn)
-    local list = make("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Visible = false, LayoutOrder = 2 }, holder)
-    make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, list)
-    make("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), PaddingBottom = UDim.new(0, 8) }, list)
-    for i, option in ipairs(options) do
-        local item = make("TextButton", {
-            Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = C.field, Text = display(option), TextSize = 14, TextColor3 = C.text,
-            Font = Enum.Font.GothamMedium, AutoButtonColor = true, LayoutOrder = i,
-        }, list)
-        round(item, 8)
-        item.MouseButton1Click:Connect(function()
-            list.Visible = false
-            shown.Text = display(option)
-            onPick(option)
-        end)
-    end
-    btn.MouseButton1Click:Connect(function() list.Visible = not list.Visible end)
-end
-
--- conteúdo
-section("Configurações")
-local cfg = card()
-dropdownRow(cfg, "Arma", { "Melee", "Sword", "Blox Fruit" }, "weapon", tostring, function(v)
-    Settings.weapon = v
-    saveSettings()
-end)
-dropdownRow(cfg, "Velocidade do tween", { 200, 250, 300, 350 }, "speed", function(v) return tostring(v) .. " studs/s" end, function(v)
-    Settings.speed = v
-    saveSettings()
-end)
-
-dropdownRow(cfg, "Time", { "Pirate", "Marine" }, "team", function(v)
-    if v == "Pirate" then return "Piratas" elseif v == "Marine" then return "Marines" end
-    return "Selecione"
-end, function(v)
-    Settings.team = v
-    saveSettings()
+-- CONFIG
+selector(configCard, "Arma", "weapon", { "Melee", "Sword", "Blox Fruit" }, 42, nil, function() end)
+selector(configCard, "Velocidade", "speed", { 200, 250, 300, 350 }, 110, function(v)
+    return tostring(v) .. " studs/s"
+end, function() end)
+selector(configCard, "Time", "team", { "Pirate", "Marine" }, 178, function(v)
+    if v == "Pirate" then return "Piratas" end
+    if v == "Marine" then return "Marines" end
+    return tostring(v)
+end, function()
     if Settings.autoTeam then task.spawn(joinTeam) end
 end)
 
--- contador de Ken sozinho no canto de cima (fora da janela: a tecla G não esconde)
-local KEN_CORNER = { anchor = Vector2.new(1, 0), pos = UDim2.new(1, -12, 0, 42) }
-local kenCorner = make("Frame", {
-    Name = "KenCorner", AnchorPoint = KEN_CORNER.anchor, Position = KEN_CORNER.pos,
-    Size = UDim2.fromOffset(104, 30), BackgroundColor3 = C.bg, BackgroundTransparency = 0.15, Active = false,
-}, screen)
-round(kenCorner, 8)
-outline(kenCorner)
-kenLabel = make("TextLabel", {
-    Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "—/5000",
-    TextSize = 15, TextColor3 = C.sub, Font = Enum.Font.GothamBold,
-}, kenCorner)
+-- AUTOMÁTICO
+toggle(automaticCard, "Entrar automaticamente", "autoTeam", 42, 36, function(on)
+    Settings.autoTeam = on
+    saveSettings()
+    if on then task.spawn(joinTeam) end
+end)
+toggle(automaticCard, "Auto Buso Haki", "buso", 82, 36, function(on)
+    Settings.buso = on
+    saveSettings()
+end)
+
+-- FARM
+toggle(farmCard, "Auto UP Observation V2", "v2", 42, 42, function(on)
+    setFarm("v2", on)
+end)
+toggle(farmCard, "Farm Observation", "farm", 92, 40, function(on)
+    setFarm("farm", on)
+end)
+toggle(farmCard, "Hop Server", "hop", 140, 40, function(on)
+    Settings.hop = on
+    saveSettings()
+    if on and not Settings.farm then
+        setStatus("Ligue o Farm Observation para usar o Hop Server")
+    end
+end)
+
+-- OBSERVAÇÃO (contador Ken)
+local progressBg = make("Frame", {
+    Position = UDim2.fromOffset(13, 52), Size = UDim2.fromOffset(226, 11),
+    BackgroundColor3 = C.off, BorderSizePixel = 0,
+}, observationCard)
+round(progressBg, 6); stroke(progressBg)
+local progressFill = make("Frame", {
+    Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = C.pink, BorderSizePixel = 0,
+}, progressBg)
+round(progressFill, 6)
+
+kenLabel = text(observationCard, "0 / 5000", 14, 72, 160, 22, 14, C.text, true)
+local function paintKenBar()
+    local ken = kenState.value or 0
+    local ratio = math.clamp(ken / 5000, 0, 1)
+    progressFill.Size = UDim2.new(ratio, 0, 1, 0)
+    if kenLabel then
+        kenLabel.Text = string.format("%d / 5000", ken)
+        if kenState.v2Done then
+            kenLabel.TextColor3 = Color3.fromRGB(120, 220, 150)
+        elseif ken >= 5000 then
+            kenLabel.TextColor3 = Color3.fromRGB(255, 210, 100)
+        else
+            kenLabel.TextColor3 = C.text
+        end
+    end
+end
+-- redefine updateKenLabel pra pintar barra + label
+do
+    local oldUpdate = updateKenLabel
+    updateKenLabel = function()
+        paintKenBar()
+    end
+end
 task.defer(function()
     pollKenStatus(true)
     updateKenLabel()
 end)
 
-section("Automático")
-local auto = card()
-toggleRow(auto, "Entrar no jogo automaticamente", "autoTeam", function(on)
-    Settings.autoTeam = on
-    saveSettings()
-    if on then task.spawn(joinTeam) end
-end)
-toggleRow(auto, "Auto Buso Haki", "buso", function(on)
-    Settings.buso = on
-    saveSettings()
-end)
-
-section("Farm Observation")
-local farm = card()
-toggleRow(farm, "Auto UP Observation V2", "v2", function(on) setFarm("v2", on) end)
-toggleRow(farm, "Farm Observation", "farm", function(on) setFarm("farm", on) end)
-toggleRow(farm, "Farm Observation [ Hop Server ]", "hop", function(on)
-    Settings.hop = on
-    saveSettings()
-    if on and not Settings.farm then setStatus("Ligue o Farm Observation para usar o Hop Server") end
-end)
-
--- rodapé
-statusLabel = make("TextLabel", {
-    Size = UDim2.new(1, -36, 0, 30), Position = UDim2.new(0, 18, 1, -38), BackgroundTransparency = 1, Text = "Parado", TextSize = 13,
-    TextColor3 = C.sub, Font = Enum.Font.GothamMedium, TextTruncate = Enum.TextTruncate.AtEnd,
+-- footer / status
+local footer = make("Frame", {
+    Position = UDim2.fromOffset(1, 522), Size = UDim2.fromOffset(558, 37),
+    BackgroundColor3 = C.footer, BorderSizePixel = 0,
 }, window)
+round(footer, 16)
+statusLabel = text(footer, "Parado", 15, 0, 350, 37, 11, C.sub)
+text(footer, "[ G ]  Ocultar", 438, 0, 112, 37, 11, C.purple, true)
 
-local function resizeWindow(h)
-    TweenService:Create(window, TweenInfo.new(0.18, Enum.EasingStyle.Quad), { Size = UDim2.fromOffset(BASE_W, h) }):Play()
-end
-headerButton("–", -90, function()
+local minimized = false
+on(minimizeBtn.Activated, function()
+    hidePopup()
     minimized = not minimized
-    body.Visible, statusLabel.Visible = not minimized, not minimized
-    resizeWindow(minimized and 72 or BASE_H)
+    body.Visible = not minimized
+    footer.Visible = not minimized
+    window.Size = UDim2.fromOffset(BASE, minimized and 112 or BASE)
+    minimizeBtn.Text = minimized and "+" or "-"
 end)
 
 local function cleanup()
@@ -2017,36 +2043,50 @@ local function cleanup()
     if screen then screen:Destroy() end
     env.ObsFarm = nil
 end
-headerButton("✕", -50, cleanup)
+on(closeBtn.Activated, cleanup)
 env.ObsFarm = { Cleanup = cleanup }
 
--- arrastar pelo cabeçalho
+-- arrastar
 do
-    local dragging, startPos, startMouse
-    header.InputBegan:Connect(function(input)
+    local drag, origin, start, dragInput
+    on(header.InputBegan, function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging, startMouse, startPos = true, input.Position, window.Position
+            drag = true
+            origin = window.Position
+            start = input.Position
+            dragInput = input
         end
     end)
-    connect(UIS.InputChanged, function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local d = input.Position - startMouse
-            window.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-        end
+    on(UIS.InputEnded, function(input)
+        if input == dragInput then drag = false; dragInput = nil end
     end)
-    connect(UIS.InputEnded, function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+    on(UIS.InputChanged, function(input)
+        if not drag then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input ~= dragInput then return end
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        local size = camera.ViewportSize
+        local d = input.Position - start
+        local x = origin.X.Scale * size.X + origin.X.Offset + d.X
+        local y = origin.Y.Scale * size.Y + origin.Y.Offset + d.Y
+        local abs = window.AbsoluteSize
+        window.Position = UDim2.fromOffset(
+            math.clamp(x, 0, math.max(0, size.X - abs.X)),
+            math.clamp(y, 0, math.max(0, size.Y - 80))
+        )
     end)
 end
 
--- G oculta/mostra
-connect(UIS.InputBegan, function(input, processed)
-    if not processed and input.KeyCode == Enum.KeyCode.G then window.Visible = not window.Visible end
+-- G oculta (desliga Enabled pra não bloquear o jogo)
+on(UIS.InputBegan, function(input, processed)
+    if processed or UIS:GetFocusedTextBox() then return end
+    if input.KeyCode == Enum.KeyCode.G then
+        hidePopup()
+        screen.Enabled = not screen.Enabled
+    end
 end)
 
--- ao carregar a interface: procura a tela de time primeiro (se não achar, para)
+-- boot
 if Settings.autoTeam then task.spawn(joinTeam) end
-
--- restaura os toggles que estavam ligados na última sessão
 if Settings.v2 then setFarm("v2", true) end
 if Settings.farm then setFarm("farm", true) end
