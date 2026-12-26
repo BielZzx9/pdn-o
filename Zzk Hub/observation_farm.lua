@@ -89,13 +89,23 @@ end
 -- ===================== configuração salva =====================
 local FOLDER = "Observation Farm"
 local FILE = FOLDER .. "/" .. (lp and lp.Name or "unknown") .. ".json"
-local Settings = { weapon = "Melee", speed = 300, v2 = false, farm = false, hop = false, team = "", autoTeam = true, buso = true, maxServerSec = 120 }
+local Settings = { weapon = "Melee", speed = 300, clickMs = 200, v2 = false, farm = false, hop = false, team = "", autoTeam = true, buso = true, maxServerSec = 120 }
 do
     local ok, data = pcall(function() return HttpService:JSONDecode(readfile(FILE)) end)
     if ok and type(data) == "table" then
         for k in pairs(Settings) do
             if data[k] ~= nil then Settings[k] = data[k] end
         end
+    end
+    -- Blox Fruit removido das opções
+    if Settings.weapon == "Blox Fruit" then
+        Settings.weapon = "Melee"
+    end
+    local cms = tonumber(Settings.clickMs)
+    if not cms then
+        Settings.clickMs = 200
+    else
+        Settings.clickMs = math.clamp(math.floor(cms + 0.5), 200, 1000)
     end
 end
 local function saveSettings()
@@ -561,13 +571,20 @@ local function UseFruitM1(target)
     return false
 end
 
+local lastClickAt = 0
 local function ClickM1(mob, big)
     local root = myRoot()
     if not (root and mob and mob:FindFirstChild("HumanoidRootPart") and mob.Humanoid.Health > 0
         and (root.Position - mob.HumanoidRootPart.Position).Magnitude < 70) then return end
-    if Settings.weapon == "Blox Fruit" and UseFruitM1(mob) then return end
-    if lp.Character.Stun.Value ~= 0 then return end
+    local delay = (tonumber(Settings.clickMs) or 200) / 1000
+    if (tick() - lastClickAt) < delay then return end
+    if Settings.weapon == "Blox Fruit" and UseFruitM1(mob) then
+        lastClickAt = tick()
+        return
+    end
+    if lp.Character and lp.Character:FindFirstChild("Stun") and lp.Character.Stun.Value ~= 0 then return end
     attackMelee(big and 80 or 30)
+    lastClickAt = tick()
 end
 
 -- ===================== trocar de servidor =====================
@@ -1262,7 +1279,7 @@ end
 
 local function fight(mob, stopWhen)
     repeat
-        task.wait()
+        task.wait((tonumber(Settings.clickMs) or 200) / 1000)
         sizepart(mob)
         equipSelected()
         ClickM1(mob)
@@ -1385,7 +1402,7 @@ local function doCitizenQuest()
             equipSelected()
             toTarget(boss.HumanoidRootPart.CFrame * sideOffset())
             ClickM1(boss, true)
-            task.wait(0.05)
+            task.wait((tonumber(Settings.clickMs) or 200) / 1000)
         else
             setStatus("Citizen: esperando spawn Captain Elephant")
             task.wait(2)
@@ -1426,7 +1443,7 @@ local function doCitizenQuest()
         equipSelected()
         toTarget(mob.HumanoidRootPart.CFrame * sideOffset())
         ClickM1(mob)
-        task.wait(0.05)
+        task.wait((tonumber(Settings.clickMs) or 200) / 1000)
     else
         task.wait(1.5)
     end
@@ -1840,8 +1857,15 @@ local Input = UIS
 
 local function _NekoOnOption(title, choice, selected)
     if title == "Arma" then
+        if choice == "Blox Fruit" then choice = "Melee" end
         Settings.weapon = choice
         saveSettings()
+    elseif title == "Delay do click" then
+        local n = tonumber((tostring(choice):match("%d+")))
+        if n then
+            Settings.clickMs = math.clamp(math.floor(n + 0.5), 200, 1000)
+            saveSettings()
+        end
     elseif title == "Velocidade do tween" then
         local n = tonumber((tostring(choice):match("%d+")))
         if n then Settings.speed = n; saveSettings() end
@@ -2247,12 +2271,12 @@ local function card(name,kind,x,y,w,h)
     for i=0,1 do line(band,w-32+i*10,27,w-22+i*10,14,5,rgb(121,91,142)) end
     return f
 end
-local cfg=card("CONFIGURAÇÕES","gear",12,121,247,253)
-local obs=card("OBSERVAÇÃO","eye",12,387,247,106)
+local cfg=card("CONFIGURAÇÕES","gear",12,121,247,320)
+local obs=card("OBSERVAÇÃO","eye",12,454,247,106)
 local auto=card("AUTOMÁTICO","bolt",271,121,277,130)
 local farm=card("FARM OBSERVATION","target",271,264,277,162)
 local function options(title,values,selected,index)
-    local base=47+(index-1)*66
+    local base=47+(index-1)*62
     txt(cfg,title,15,base,217,20,14)
     local y=base+24
     shadow(cfg,12,y,223,33,8,1)
@@ -2339,18 +2363,28 @@ local function options(title,values,selected,index)
     end)
 end
 do
-    local weapons = {"Melee","Sword","Blox Fruit"}
+    local weapons = {"Melee", "Sword"}
+    local delays = {"200 ms", "300 ms", "400 ms", "500 ms", "800 ms", "1000 ms"}
     local speeds = {"200 studs/s","250 studs/s","300 studs/s","350 studs/s"}
     local teams = {"Piratas","Marines"}
+    if Settings.weapon == "Blox Fruit" then Settings.weapon = "Melee" end
     local wi = table.find(weapons, Settings.weapon) or 1
+    local di = 1
+    local wantMs = tonumber(Settings.clickMs) or 200
+    for i, label in ipairs(delays) do
+        local n = tonumber(label:match("%d+"))
+        if n and n == wantMs then di = i break end
+        if n and n < wantMs then di = i end
+    end
     local si = 2
     for i,s in ipairs({200,250,300,350}) do
         if Settings.speed == s then si = i break end
     end
     local ti = (Settings.team == "Pirate" or Settings.team == "Piratas") and 1 or 2
     options("Arma", weapons, wi, 1)
-    options("Velocidade do tween", speeds, si, 2)
-    options("Time", teams, ti, 3)
+    options("Delay do click", delays, di, 2)
+    options("Velocidade do tween", speeds, si, 3)
+    options("Time", teams, ti, 4)
 end
 local function toggle(p,title,y,h,enabled,last)
     local row=hit(p,title,10,y,257,h,5)
