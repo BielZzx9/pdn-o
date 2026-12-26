@@ -1648,10 +1648,34 @@ end)
 -- ===================== interface (Neko UI) =====================
 local Tween = TweenService
 local MASCOT_IMAGE = ""
+local MASCOT_URL = "https://raw.githubusercontent.com/BielZzx9/pdn-o/main/Zzk%20Hub/dependencias/neko-chibi.png"
+local MASCOT_PATH = "Observation Farm/neko-chibi.png"
 pcall(function()
-    -- se o executor tiver o png no workspace do script
-    if type(getcustomasset) == "function" and isfile and isfile("Observation Farm/neko-chibi.png") then
-        MASCOT_IMAGE = getcustomasset("Observation Farm/neko-chibi.png")
+    if type(getcustomasset) ~= "function" then return end
+    if isfolder and not isfolder("Observation Farm") then makefolder("Observation Farm") end
+    local function loadLocal()
+        if isfile and isfile(MASCOT_PATH) then
+            MASCOT_IMAGE = getcustomasset(MASCOT_PATH)
+            return MASCOT_IMAGE ~= nil and MASCOT_IMAGE ~= ""
+        end
+        return false
+    end
+    if loadLocal() then return end
+    -- baixa do GitHub e cacheia no workspace do executor
+    local body
+    pcall(function()
+        body = game:HttpGet(MASCOT_URL)
+    end)
+    if type(body) ~= "string" or #body < 100 then
+        local req = (syn and syn.request) or (http and http.request) or request or http_request
+        if type(req) == "function" then
+            local res = req({ Url = MASCOT_URL, Method = "GET" })
+            body = res and (res.Body or res.body)
+        end
+    end
+    if type(body) == "string" and #body > 100 and writefile then
+        writefile(MASCOT_PATH, body)
+        loadLocal()
     end
 end)
 
