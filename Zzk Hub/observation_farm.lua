@@ -1850,6 +1850,7 @@ connect(lp.Idled, function()
 end)
 
 -- ===================== interface (Neko V2-2 animated) =====================
+local function buildNekoUI()
 local MASCOT_IMAGE = ""
 local REDUCE_MOTION = false
 local id = "ObservationNekoV2"
@@ -2853,6 +2854,14 @@ end
 
 reveal(true)
 
+
+end
+do
+    local okUI, errUI = pcall(buildNekoUI)
+    if not okUI then
+        warn("[ObsFarm] UI build failed: " .. tostring(errUI))
+    end
+end
 
 task.defer(function()
     pcall(function()
