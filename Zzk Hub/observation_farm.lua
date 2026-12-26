@@ -1818,12 +1818,26 @@ local external={}
 local sprite
 local function listen(signal,fn) table.insert(external,signal:Connect(fn)) end
 local function cleanup()
-    for _,conn in ipairs(external) do conn:Disconnect() end
+    alive = false
+    Settings.v2, Settings.farm = false, false
+    pcall(stopMover)
+    for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
+    for _, c in ipairs(hopConns) do pcall(function() c:Disconnect() end) end
+    for _, conn in ipairs(external) do pcall(function() conn:Disconnect() end) end
     table.clear(external)
-    if sprite then sprite:Destroy();sprite=nil end
+    if sprite then pcall(function() sprite:Destroy() end); sprite = nil end
+    if gui then pcall(function() gui:Destroy() end) end
+    env.ObsFarm = nil
 end
-gui.Destroying:Connect(cleanup)
-script.Destroying:Connect(function() if gui.Parent then gui:Destroy() end end)
+env.ObsFarm = { Cleanup = cleanup }
+if gui then
+    gui.Destroying:Connect(function()
+        for _, conn in ipairs(external) do pcall(function() conn:Disconnect() end) end
+        table.clear(external)
+        if sprite then pcall(function() sprite:Destroy() end); sprite = nil end
+    end)
+end
+-- executor: `script` costuma ser nil; não usar script.Destroying
 local area=box(gui,0,0,0,0,nil)
 area.Size=UDim2.fromScale(1,1)
 local root=box(area,0,0,560,560,nil)
