@@ -1,4 +1,5 @@
 local env = getgenv()
+-- OBSFARM_UI_VERSION = "neko-v2.2-motion"
 -- OBSFARM_UI_VERSION = "neko-v2.1-fix-destroying"
 if env.ObsFarm and env.ObsFarm.Cleanup then pcall(env.ObsFarm.Cleanup) end
 
@@ -1646,12 +1647,12 @@ connect(lp.Idled, function()
     vu:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
 end)
 
--- ===================== interface (Neko V2) =====================
+-- ===================== interface (Neko V2-2 animated) =====================
 local MASCOT_IMAGE = ""
+local REDUCE_MOTION = false
 local id = "ObservationNekoV2"
 local Input = UIS
 
--- callbacks ligados ao Settings / setFarm
 local function _NekoOnOption(title, choice, selected)
     if title == "Arma" then
         Settings.weapon = choice
@@ -1702,8 +1703,28 @@ local function make(parent,class,props)
     obj.Parent = parent
     return obj
 end
-local function ease(obj,props,seconds)
-    TweenService:Create(obj,TweenInfo.new(seconds or .16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),props):Play()
+local function ease(obj,props,seconds,finish,style)
+    if REDUCE_MOTION or seconds==0 then
+        for k,v in pairs(props) do obj[k]=v end
+        if finish then finish() end
+        return
+    end
+    -- Roblox cancels an earlier tween on the same property. Only the winning
+    -- animation may hide a layer, destroy a menu or release input.
+    local anim=TweenService:Create(obj,TweenInfo.new(seconds or .16,style or Enum.EasingStyle.Quad,Enum.EasingDirection.Out),props)
+    if finish then
+        anim.Completed:Once(function(state)
+            if state==Enum.PlaybackState.Completed and obj.Parent then finish() end
+        end)
+    end
+    anim:Play()
+end
+local function press(face,amount)
+    if REDUCE_MOTION then return end
+    local zoom=face:FindFirstChildOfClass("UIScale") or make(face,"UIScale",{Scale=1})
+    ease(zoom,{Scale=amount or .94},.065,function()
+        ease(zoom,{Scale=1},.19,nil,Enum.EasingStyle.Back)
+    end)
 end
 local function round(obj,r)
     make(obj,"UICorner",{CornerRadius=UDim.new(0,r)})
@@ -1789,10 +1810,10 @@ do
     local function add(p) if typeof(p) == "Instance" then table.insert(parents, p) end end
     pcall(function() if type(gethui) == "function" then add(gethui()) end end)
     pcall(function() add(game:GetService("CoreGui")) end)
-    pcall(function() if lp then add(lp:FindFirstChild("PlayerGui") or lp:FindFirstChildOfClass("PlayerGui")) end end)
+    pcall(function() if lp then add(lp:FindFirstChildOfClass("PlayerGui") or lp:FindFirstChild("PlayerGui")) end end)
     for _, parent in ipairs(parents) do
         local ok, g = pcall(function()
-            for _, name in ipairs({ id, "ObservationNeko", "ObservationFarmUI", "ObservationNekoPreview" }) do
+            for _, name in ipairs({ id, "ZzkNekoShowcaseV2", "ObservationNeko", "ObservationFarmUI", "ObservationNekoV2" }) do
                 local old = parent:FindFirstChild(name)
                 if old then old:Destroy() end
             end
@@ -1811,7 +1832,7 @@ do
         end
     end
     if not gui then
-        warn("[ObsFarm] Neko V2 UI falhou ao criar ScreenGui")
+        warn("[ObsFarm] Neko V2-2 UI falhou ao criar ScreenGui")
         return
     end
 end
@@ -1840,19 +1861,27 @@ pcall(function()
         end)
     end
 end)
--- executor: `script` is nil — never touch script.Destroying
+-- executor: do not bind Script lifecycle signals
 local area=box(gui,0,0,0,0,nil)
 area.Size=UDim2.fromScale(1,1)
 local root=box(area,0,0,560,560,nil)
 local scale=make(root,"UIScale",{Scale=1})
 local minimized,dragging,menu=false,nil,nil
+local hidden,closing,folding=false,false,false
+local stage=box(root,0,0,560,560,nil)
+local transition
+local fadeEpoch,foldEpoch=0,0
 local function dismiss()
-    if menu then menu:Destroy();menu=nil end
+    if menu then
+        local oldMenu=menu
+        menu=nil
+        oldMenu.close()
+    end
 end
 local function move(pos)
     local v=area.AbsoluteSize
     local s=scale.Scale
-    root.Position=px(math.clamp(pos.X,0,math.max(0,v.X-560*s)),math.clamp(pos.Y,20*s,math.max(20*s,v.Y-(minimized and 105 or 560)*s)))
+    root.Position=px(math.clamp(pos.X,0,math.max(0,v.X-560*s)),math.clamp(pos.Y,20*s,math.max(20*s,v.Y-(minimized and 109 or 560)*s)))
 end
 local function center()
     local v=area.AbsoluteSize
@@ -1864,20 +1893,24 @@ end
 area:GetPropertyChangedSignal("AbsoluteSize"):Connect(center)
 center()
 
-local shade=box(root,0,0,560,560,nil,nil,1)
+local shade=box(stage,0,0,560,560,nil,nil,1)
 local layers={}
 for i=1,8 do
     local spread=i*3
     local layer=box(shade,-spread,9-spread,560+spread*2,560+spread*2,rgb(4,1,9),18+spread,1,.80+i*.023)
     table.insert(layers,{layer,spread})
 end
-local panel=box(root,0,0,560,560,white,16,2)
+local panel=box(stage,0,0,560,560,white,16,2)
 grad(panel,rgb(20,17,27),rgb(13,13,19),75)
 grad(edge(panel,white,2.1),rgb(243,188,255),rgb(178,127,227),65)
 local innerRim=box(panel,2,2,556,556,nil,14,1)
 edge(innerRim,rgb(136,85,171),1,.66)
 local header=box(panel,0,0,560,105,nil,nil,4)
-local body=box(panel,0,0,560,560,nil,nil,3)
+-- Clip only the folding body. The ears and the frame shadow stay outside it.
+local viewport=box(panel,-2,106,564,456,nil,nil,3)
+viewport.Name="FoldingBody"
+viewport.ClipsDescendants=true
+local body=box(viewport,2,-106,560,560,nil,nil,1)
 local function sparkle(p,x,y,sz,c)
     for _,rot in ipairs({0,90}) do
         local b=box(p,x-sz/2,y-sz*.052,sz,sz*.104,c,1,4)
@@ -1924,10 +1957,12 @@ end
 sparkle(header,179,80,14,gold)
 local rule=box(header,3,103,554,3,white,2,6)
 grad(rule,rgb(187,125,245),rgb(246,164,221),0)
-box(header,6,101,548,6,lavender,3,5,.87)
+local ruleGlow=box(header,6,101,548,6,lavender,3,5,.87)
 
 local function windowAction(x,kind)
     local face=box(header,x,12,33,33,white,9,7)
+    face.AnchorPoint=Vector2.new(.5,.5)
+    face.Position=px(x+16.5,28.5)
     grad(face,rgb(44,36,53),rgb(31,26,38))
     local rim=edge(face,rgb(189,141,213),1,.18)
     local control=hit(face,kind,0,0,33,33)
@@ -1943,19 +1978,73 @@ local function windowAction(x,kind)
 end
 local mini,miniFace=windowAction(466,"Minimize")
 local plus=line(miniFace,16.5,10,16.5,24,2.4,lavender)
-plus.Visible=false
-local close=windowAction(514,"Close")
-close.Activated:Connect(function() gui:Destroy() end)
-local function toggleWindow()
+plus.Rotation=0
+plus.BackgroundTransparency=1
+local close,closeFace=windowAction(514,"Close")
+-- A temporary CanvasGroup fades the whole window. Remove it at rest so the
+-- controls render directly and the group doesn't retain a render texture.
+local function reveal(show,final)
+    if closing then return end
+    closing=final==true
+    hidden=not show
+    dragging=nil
     dismiss()
+    fadeEpoch+=1
+    local epoch=fadeEpoch
+    if not transition then
+        local pivot=minimized and 55 or 280
+        local canvas=make(root,"CanvasGroup",{Name="WindowFade",BackgroundTransparency=1,
+            Size=px(624,640),Position=px(280,pivot),AnchorPoint=Vector2.new(.5,(pivot+40)/640),
+            GroupTransparency=show and 1 or 0})
+        local zoom=make(canvas,"UIScale",{Scale=show and .935 or 1})
+        transition={canvas=canvas,zoom=zoom}
+        stage.Position=px(32,40)
+        stage.Parent=canvas
+    end
+    gui.Enabled=true
+    local duration=show and .23 or .16
+    ease(transition.zoom,{Scale=show and 1 or .93},duration,nil,Enum.EasingStyle.Cubic)
+    ease(transition.canvas,{GroupTransparency=show and 0 or 1},duration,function()
+        if epoch~=fadeEpoch or not gui.Parent then return end
+        if closing then gui:Destroy();return end
+        if hidden then gui.Enabled=false end
+        stage.Position=px(0,0)
+        stage.Parent=root
+        transition.canvas:Destroy()
+        transition=nil
+    end)
+end
+close.Activated:Connect(function()
+    if hidden or closing then return end
+    press(closeFace,.87)
+    reveal(false,true)
+end)
+local function toggleWindow()
+    if hidden or closing then return end
+    dismiss()
+    press(miniFace,.87)
     minimized=not minimized
+    folding=true
+    foldEpoch+=1
+    local epoch=foldEpoch
     local h=minimized and 109 or 560
-    plus.Visible=minimized
-    body.Visible=not minimized
-    innerRim.Size=px(556,h-4)
-    panel.Size=px(560,h)
-    rule.Visible=not minimized
-    for _,pair in ipairs(layers) do pair[1].Size=px(560+pair[2]*2,h+pair[2]*2) end
+    local duration=minimized and .22 or .26
+    local function fold(target,properties,finish)
+        ease(target,properties,duration,finish,Enum.EasingStyle.Cubic)
+    end
+    viewport.Visible=true
+    ease(plus,{Rotation=minimized and 90 or 0,BackgroundTransparency=minimized and 0 or 1},.17)
+    ease(rule,{BackgroundTransparency=minimized and 1 or 0},.15)
+    ease(ruleGlow,{BackgroundTransparency=minimized and 1 or .87},.15)
+    fold(innerRim,{Size=px(556,h-4)})
+    fold(panel,{Size=px(560,h)})
+    fold(body,{Position=px(2,minimized and -122 or -106)})
+    for _,pair in ipairs(layers) do fold(pair[1],{Size=px(560+pair[2]*2,h+pair[2]*2)}) end
+    fold(viewport,{Size=px(564,minimized and 0 or 456)},function()
+        if epoch~=foldEpoch then return end
+        viewport.Visible=not minimized
+        folding=false
+    end)
     move(Vector2.new(root.Position.X.Offset,root.Position.Y.Offset))
 end
 mini.Activated:Connect(toggleWindow)
@@ -1983,46 +2072,84 @@ local function options(title,values,selected,index)
     local y=base+24
     shadow(cfg,12,y,223,33,8,1)
     local surface=box(cfg,12,y,223,33,white,8,3)
+    surface.AnchorPoint=Vector2.new(.5,.5)
+    surface.Position=px(123.5,y+16.5)
     grad(surface,rgb(42,35,50),rgb(30,26,38),80)
     local rim=edge(surface,rgb(216,172,236),1)
     local value=txt(surface,values[selected],13,0,184,33,14,bright,Enum.Font.GothamMedium)
     local caret=box(surface,192,8,18,18,nil,nil,4)
     path(caret,{3,6,9,12,15,6},2.3,bright)
     local btn=hit(surface,title,0,0,223,33)
-    btn.MouseEnter:Connect(function() ease(rim,{Color=rose,Thickness=1.5}) end)
-    btn.MouseLeave:Connect(function() ease(rim,{Color=lavender,Thickness=1}) end)
-    btn.Activated:Connect(function()
-        dismiss()
-        local overlay=hit(area,"DismissMenu",0,0,0,0,40)
-        overlay.Size=UDim2.fromScale(1,1)
-        menu=overlay
-        overlay.Activated:Connect(dismiss)
-        local list=box(overlay,0,0,223,8+#values*33,rgb(32,26,40),10,2)
-        local function locate()
-            local at=surface.AbsolutePosition-area.AbsolutePosition
-            list.Position=px(at.X,at.Y+surface.AbsoluteSize.Y+4*scale.Scale)
+    -- Keep one popup per selector so a reversal starts at the current height.
+    local full=8+#values*33
+    local clip=box(body,21,121+y+34,229,0,nil,nil,30)
+    clip.Name="Menu_"..title
+    clip.ClipsDescendants=true
+    clip.Visible=false
+    shadow(clip,3,3,223,full,10,1)
+    local list=box(clip,3,-5,223,full,rgb(32,26,40),10,2)
+    edge(list,lavender,1.25)
+    local drop={button=btn,clip=clip}
+    local rows={}
+    local hovered=false
+    local function tint()
+        local hot=menu==drop or hovered
+        ease(rim,{Color=hot and rose or lavender,Thickness=hot and 1.5 or 1},.14)
+    end
+    local function unfold(open)
+        clip.Visible=true
+        local duration=open and .18 or .135
+        for _,row in ipairs(rows) do
+            row.Active=open
+            row.Selectable=open
         end
-        make(list,"UIScale",{Scale=scale.Scale})
-        locate()
-        edge(list,lavender,1.25)
-        caret.Rotation=180
-        pcall(function() if overlay then overlay.Destroying:Connect(function() if caret and caret.Parent then caret.Rotation=0 end end) end end)
-        for n,choice in ipairs(values) do
-            local row=hit(list,choice,4,4+(n-1)*33,215,32,3)
-            row.BackgroundColor3=lavender
-            row.BackgroundTransparency=(n==selected and .8 or 1)
-            round(row,7)
-            txt(row,choice,10,0,194,32,13,n==selected and rose or bright,Enum.Font.GothamMedium)
-            row.MouseEnter:Connect(function() ease(row,{BackgroundTransparency=.78},.1) end)
-            row.MouseLeave:Connect(function() ease(row,{BackgroundTransparency=(n==selected and .8 or 1)},.1) end)
-            row.Activated:Connect(function()
-                selected=n
-                value.Text=choice
-                dismiss()
-                if typeof(_NekoOnOption) == "function" then
-                    _NekoOnOption(title, choice, selected)
-                end
-            end)
+        ease(caret,{Rotation=open and 180 or 0},duration)
+        ease(list,{Position=px(3,open and 3 or -5)},duration)
+        ease(clip,{Size=px(229,open and full+8 or 0)},duration,function()
+            if menu~=drop then clip.Visible=false end
+        end,Enum.EasingStyle.Cubic)
+        tint()
+    end
+    function drop.close() unfold(false) end
+    local function mark()
+        for n,row in ipairs(rows) do
+            row.BackgroundTransparency=n==selected and .8 or 1
+            row.Label.TextColor3=n==selected and rose or bright
+        end
+    end
+    for n,choice in ipairs(values) do
+        local row=hit(list,choice,4,4+(n-1)*33,215,32,3)
+        rows[n]=row
+        row.BackgroundColor3=lavender
+        round(row,7)
+        txt(row,choice,10,0,194,32,13,bright,Enum.Font.GothamMedium).Name="Label"
+        row.MouseEnter:Connect(function() ease(row,{BackgroundTransparency=.74},.1) end)
+        row.MouseLeave:Connect(function() ease(row,{BackgroundTransparency=(n==selected and .8 or 1)},.1) end)
+        row.Activated:Connect(function()
+            if menu~=drop or minimized or hidden or folding then return end
+            selected=n
+            value.Text=choice
+            mark()
+            value.TextTransparency=.55
+            value.Position=px(18,0)
+            ease(value,{TextTransparency=0,Position=px(13,0)},.18)
+            dismiss()
+            if typeof(_NekoOnOption) == "function" then
+                _NekoOnOption(title, choice, selected)
+            end
+        end)
+    end
+    mark()
+    btn.MouseEnter:Connect(function() hovered=true;tint() end)
+    btn.MouseLeave:Connect(function() hovered=false;tint() end)
+    btn.Activated:Connect(function()
+        if minimized or folding or hidden or closing then return end
+        press(surface,.983)
+        local opening=menu~=drop
+        dismiss()
+        if opening then
+            menu=drop
+            unfold(true)
         end
     end)
 end
@@ -2049,22 +2176,27 @@ local function toggle(p,title,y,h,enabled,last)
     box(row,194,t+2,62,25,ink,13,2,.2)
     local aura=box(row,191,t-2,68,30,lavender,15,3,.9)
     local pill=box(row,194,t,62,25,white,13,4)
+    pill.AnchorPoint=Vector2.new(.5,.5)
+    pill.Position=px(225,t+12.5)
     grad(pill,white,rgb(217,202,240),70)
     local outline=edge(pill,white,1,.82)
-    local word=txt(pill,"",0,0,30,25,11,white,Enum.Font.GothamBlack,3,Enum.TextXAlignment.Center)
+    local yes=txt(pill,"ON",5,0,30,25,11,white,Enum.Font.GothamBlack,3,Enum.TextXAlignment.Center)
+    local no=txt(pill,"OFF",25,0,30,25,11,rgb(236,230,247),Enum.Font.GothamBlack,3,Enum.TextXAlignment.Center)
     local knob=dot(pill,12.5,12.5,19,white,5)
     grad(knob,white,rgb(228,216,240),68)
     local function render(first)
         local duration=first and 0 or .18
-        word.Text=enabled and "ON" or "OFF"
-        word.Position=px(enabled and 5 or 25,0)
-        word.TextColor3=enabled and white or rgb(236,230,247)
+        ease(yes,{TextTransparency=enabled and 0 or 1},first and 0 or .13)
+        ease(no,{TextTransparency=enabled and 1 or 0},first and 0 or .13)
         ease(pill,{BackgroundColor3=enabled and rgb(203,143,244) or rgb(86,82,98)},duration)
-        ease(knob,{Position=px(enabled and 40 or 3,3),BackgroundColor3=enabled and white or rgb(214,207,222)},duration)
+        ease(knob,{Position=px(enabled and 40 or 3,3),BackgroundColor3=enabled and white or rgb(214,207,222)},duration,nil,Enum.EasingStyle.Cubic)
         ease(aura,{BackgroundTransparency=enabled and .88 or 1},duration)
     end
     row.Activated:Connect(function()
-        enabled = not enabled
+        if folding or minimized or hidden or closing then return end
+        dismiss()
+        enabled=not enabled
+        press(pill,.91)
         render(false)
         if typeof(_NekoOnToggle) == "function" then
             _NekoOnToggle(title, enabled)
@@ -2118,9 +2250,7 @@ edge(keycap,lavender,1.4)
 txt(keycap,Input.KeyboardEnabled and "G" or "-",0,0,29,25,14,bright,Enum.Font.GothamBlack,3,Enum.TextXAlignment.Center)
 txt(footer,Input.KeyboardEnabled and "Ocultar" or "Reduzir",490,0,65,49,13,soft)
 local function visibility()
-    dragging=nil
-    dismiss()
-    gui.Enabled=not gui.Enabled
+    reveal(hidden)
 end
 local hideButton=hit(footer,"Ocultar",443,4,112,41)
 hideButton.Activated:Connect(function()
@@ -2129,7 +2259,8 @@ end)
 local handle=hit(header,"Arrastar",0,0,461,102,9)
 handle.InputBegan:Connect(function(input)
     local mouse=input.UserInputType==Enum.UserInputType.MouseButton1
-    if mouse or input.UserInputType==Enum.UserInputType.Touch then
+    if not hidden and (mouse or input.UserInputType==Enum.UserInputType.Touch) then
+        dismiss()
         dragging={pointer=input,mouse=mouse,start=input.Position,x=root.Position.X.Offset,y=root.Position.Y.Offset}
     end
 end)
@@ -2142,6 +2273,16 @@ listen(Input.InputChanged,function(input)
 end)
 listen(Input.InputEnded,function(input) if dragging and input==dragging.pointer then dragging=nil end end)
 listen(Input.InputBegan,function(input,used)
+    if menu and (input.UserInputType==Enum.UserInputType.Touch or input.UserInputType==Enum.UserInputType.MouseButton1) then
+        local inside=false
+        for _,obj in ipairs(playerGui:GetGuiObjectsAtPosition(input.Position.X,input.Position.Y)) do
+            if obj==menu.button or obj==menu.clip or obj:IsDescendantOf(menu.clip) then
+                inside=true
+                break
+            end
+        end
+        if not inside then dismiss() end
+    end
     if used or Input:GetFocusedTextBox() then return end
     if input.KeyCode==Enum.KeyCode.G then visibility() end
     if input.KeyCode==Enum.KeyCode.Escape then dismiss() end
@@ -2491,8 +2632,9 @@ if MASCOT_IMAGE == "" then
     end
 end
 
+reveal(true)
 
--- boot session restore
+
 task.defer(function()
     pcall(function()
         pollKenStatus(true)
