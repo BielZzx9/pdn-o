@@ -1,4 +1,5 @@
 local env = getgenv()
+-- OBSFARM_UI_VERSION = "neko-v2.1-fix-destroying"
 if env.ObsFarm and env.ObsFarm.Cleanup then pcall(env.ObsFarm.Cleanup) end
 
 for _, n in ipairs({ "readfile", "writefile", "isfolder", "makefolder" }) do
@@ -1830,14 +1831,16 @@ local function cleanup()
     env.ObsFarm = nil
 end
 env.ObsFarm = { Cleanup = cleanup }
-if gui then
-    gui.Destroying:Connect(function()
-        for _, conn in ipairs(external) do pcall(function() conn:Disconnect() end) end
-        table.clear(external)
-        if sprite then pcall(function() sprite:Destroy() end); sprite = nil end
-    end)
-end
--- executor: `script` costuma ser nil; não usar script.Destroying
+pcall(function()
+    if gui then
+        gui.Destroying:Connect(function()
+            for _, conn in ipairs(external) do pcall(function() conn:Disconnect() end) end
+            table.clear(external)
+            if sprite then pcall(function() sprite:Destroy() end); sprite = nil end
+        end)
+    end
+end)
+-- executor: `script` is nil — never touch script.Destroying
 local area=box(gui,0,0,0,0,nil)
 area.Size=UDim2.fromScale(1,1)
 local root=box(area,0,0,560,560,nil)
@@ -2003,7 +2006,7 @@ local function options(title,values,selected,index)
         locate()
         edge(list,lavender,1.25)
         caret.Rotation=180
-        overlay.Destroying:Connect(function() if caret.Parent then caret.Rotation=0 end end)
+        pcall(function() if overlay then overlay.Destroying:Connect(function() if caret and caret.Parent then caret.Rotation=0 end end) end end)
         for n,choice in ipairs(values) do
             local row=hit(list,choice,4,4+(n-1)*33,215,32,3)
             row.BackgroundColor3=lavender
