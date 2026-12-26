@@ -1416,7 +1416,13 @@ local function doCitizenQuest()
     -- step 0 / nil: pegar quest e farmar Forest Pirate
     local title, questOn = questUI()
     local low = string.lower(tostring(title or ""))
-    local onCitizen = questOn and (low:find("forest") ~= nil or low:find("citizen") ~= nil or (low:find("pirate") ~= nil and low:find("defeat") ~= nil))
+    local onCitizen = questOn and (
+        low:find("forest") ~= nil or low:find("floresta") ~= nil
+        or low:find("citizen") ~= nil
+        or low:find("elephant") ~= nil or low:find("elefante") ~= nil
+        or low:find("musketeer") ~= nil
+        or ((low:find("pirate") ~= nil or low:find("pirata") ~= nil) and (low:find("defeat") ~= nil or low:find("derrote") ~= nil or low:find("50") ~= nil))
+    )
     obsLog("questUI on=" .. tostring(questOn) .. " title=" .. tostring(title):sub(1, 60), false)
     if not onCitizen then
         setStatus("Citizen: pegando quest no NPC")
@@ -1428,7 +1434,13 @@ local function doCitizenQuest()
         task.wait(0.5)
         title, questOn = questUI()
         low = string.lower(tostring(title or ""))
-        onCitizen = questOn and (low:find("forest") ~= nil or low:find("citizen") ~= nil or (low:find("pirate") ~= nil and low:find("defeat") ~= nil))
+        onCitizen = questOn and (
+            low:find("forest") ~= nil or low:find("floresta") ~= nil
+            or low:find("citizen") ~= nil
+            or low:find("elephant") ~= nil or low:find("elefante") ~= nil
+            or low:find("musketeer") ~= nil
+            or ((low:find("pirate") ~= nil or low:find("pirata") ~= nil) and (low:find("defeat") ~= nil or low:find("derrote") ~= nil or low:find("50") ~= nil))
+        )
         if not onCitizen then
             return false
         end
@@ -1891,24 +1903,30 @@ function flushClock(force)
     end
 end
 
-function v2QuestInProgress()
-    if kenState and kenState.v2Done then return false end
-    local step = 0
-    if type(citizenProgressNum) == "function" then
-        local ok, n = pcall(citizenProgressNum)
-        if ok and type(n) == "number" then step = n end
-    end
-    if step >= 0 and step < 3 then return true end
-    if type(hasItem) == "function" then
-        local ok, hat = pcall(hasItem, "Musketeer Hat")
-        if ok and hat and (kenState.value or 0) < 5000 then return true end
-    end
+local function isCitizenQuestTitle(title)
+    local low = string.lower(tostring(title or ""))
+    if low == "" then return false end
+    if low:find("floresta", 1, true) or low:find("forest", 1, true) then return true end
+    if low:find("citizen", 1, true) then return true end
+    if low:find("elephant", 1, true) or low:find("elefante", 1, true) then return true end
+    if low:find("musketeer", 1, true) then return true end
+    local hasPirate = low:find("pirate", 1, true) or low:find("pirata", 1, true)
+    local hasDefeat = low:find("defeat", 1, true) or low:find("derrote", 1, true) or low:find("derrota", 1, true)
+    if hasPirate and (hasDefeat or low:find("50", 1, true)) then return true end
     return false
 end
 
+function v2QuestInProgress()
+    if not Settings.v2 then return false end
+    if kenState and kenState.v2Done then return false end
+    if type(questUI) ~= "function" then return false end
+    local title, on = questUI()
+    return on == true and isCitizenQuestTitle(title)
+end
+
 function shouldClockRun()
-    if Settings.farm then return true end
-    if Settings.v2 and v2QuestInProgress() then return true end
+    if Settings.farm == true then return true end
+    if Settings.v2 == true and v2QuestInProgress() then return true end
     return false
 end
 
@@ -2057,9 +2075,21 @@ local function dot(p,x,y,d,col,z)
     return box(p,x-d/2,y-d/2,d,d,col,d/2,z or 3)
 end
 local function shadow(p,x,y,w,h,r,z)
-    for _,v in ipairs({{4,5,.91},{2,4,.78},{0,2,.63}}) do
-        box(p,x-v[1],y+v[2]-v[1],w+v[1]*2,h+v[1]*2,ink,r+v[1],z,v[3])
-    end
+    -- soft 9-slice shadow (same asset as Auto Bounty / LiquidGlass), centered
+    local s = Instance.new("ImageLabel")
+    s.Name = "SoftShadow"
+    s.BackgroundTransparency = 1
+    s.Image = "rbxassetid://8992230677"
+    s.ScaleType = Enum.ScaleType.Slice
+    s.SliceCenter = Rect.new(99, 99, 99, 99)
+    s.AnchorPoint = Vector2.new(0.5, 0.5)
+    s.Position = UDim2.fromOffset(x + w/2, y + h/2 + 4)
+    s.Size = UDim2.fromOffset(w + 56, h + 56)
+    s.ImageColor3 = Color3.new(0, 0, 0)
+    s.ImageTransparency = 0.52
+    s.ZIndex = z or 0
+    s.Parent = p
+    return s
 end
 local function ring(p,x,y,d,c,t,z)
     edge(box(p,x-d/2,y-d/2,d,d,nil,d/2,z or 3),c,t)
@@ -2188,12 +2218,24 @@ center()
 
 local shade=box(stage,0,0,560,560,nil,nil,1)
 local layers={}
-for i=1,8 do
-    local spread=i*3
-    local layer=box(shade,-spread,9-spread,560+spread*2,560+spread*2,rgb(4,1,9),18+spread,1,.80+i*.023)
-    table.insert(layers,{layer,spread})
-end
+-- soft centered shadow only (bounty-style); no stacked offset boxes
 local panel=box(stage,0,0,560,560,white,16,2)
+do
+    local ms = Instance.new("ImageLabel")
+    ms.Name = "MainSoftShadow"
+    ms.BackgroundTransparency = 1
+    ms.Image = "rbxassetid://8992230677"
+    ms.ScaleType = Enum.ScaleType.Slice
+    ms.SliceCenter = Rect.new(99, 99, 99, 99)
+    ms.AnchorPoint = Vector2.new(0.5, 0.5)
+    ms.Position = UDim2.new(0.5, 0, 0.5, 8)
+    ms.Size = UDim2.new(1, 100, 1, 100)
+    ms.ImageColor3 = Color3.new(0, 0, 0)
+    ms.ImageTransparency = 0.48
+    ms.ZIndex = 0
+    ms.Parent = stage
+    panel.ZIndex = 2
+end
 grad(panel,rgb(20,17,27),rgb(13,13,19),75)
 grad(edge(panel,white,2.1),rgb(243,188,255),rgb(178,127,227),65)
 local innerRim=box(panel,2,2,556,556,nil,14,1)
@@ -2269,10 +2311,8 @@ local function windowAction(x,kind)
     control.MouseLeave:Connect(function() ease(rim,{Color=lavender,Thickness=1}) end)
     return control,face
 end
-local mini,miniFace=windowAction(466,"Minimize")
-local plus=line(miniFace,16.5,10,16.5,24,2.4,lavender)
-plus.Rotation=0
-plus.BackgroundTransparency=1
+-- minimize (+/-) removed: open button handles hide/show
+local mini, miniFace, plus = nil, nil, nil
 local close,closeFace=windowAction(514,"Close")
 -- A temporary CanvasGroup fades the whole window. Remove it at rest so the
 -- controls render directly and the group doesn't retain a render texture.
@@ -2297,10 +2337,19 @@ local function reveal(show,final)
     gui.Enabled=true
     local duration=show and .23 or .16
     ease(transition.zoom,{Scale=show and 1 or .93},duration,nil,Enum.EasingStyle.Cubic)
+    if not show then
+        -- hide open-button target: disable as soon as fade ends (or sooner)
+        task.delay(duration * 0.85, function()
+            if epoch == fadeEpoch and hidden and gui and gui.Parent then
+                gui.Enabled = false
+            end
+        end)
+    end
     ease(transition.canvas,{GroupTransparency=show and 0 or 1},duration,function()
         if epoch~=fadeEpoch or not gui.Parent then return end
         if closing then gui:Destroy();return end
         if hidden then gui.Enabled=false end
+        if show then gui.Enabled=true end
         stage.Position=px(0,0)
         stage.Parent=root
         transition.canvas:Destroy()
@@ -2313,9 +2362,15 @@ close.Activated:Connect(function()
     reveal(false,true)
 end)
 local function toggleWindow()
-    if hidden or closing then return end
+    -- full hide/show only (no header-bar minimize)
+    if closing then return end
+    if hidden then
+        reveal(true)
+    else
+        reveal(false)
+    end
+    do return end
     dismiss()
-    press(miniFace,.87)
     minimized=not minimized
     folding=true
     foldEpoch+=1
@@ -2326,7 +2381,7 @@ local function toggleWindow()
         ease(target,properties,duration,finish,Enum.EasingStyle.Cubic)
     end
     viewport.Visible=true
-    ease(plus,{Rotation=minimized and 90 or 0,BackgroundTransparency=minimized and 0 or 1},.17)
+    if plus then ease(plus,{Rotation=minimized and 90 or 0,BackgroundTransparency=minimized and 0 or 1},.17) end
     ease(rule,{BackgroundTransparency=minimized and 1 or 0},.15)
     ease(ruleGlow,{BackgroundTransparency=minimized and 1 or .87},.15)
     fold(innerRim,{Size=px(556,h-4)})
@@ -2340,7 +2395,6 @@ local function toggleWindow()
     end)
     move(Vector2.new(root.Position.X.Offset,root.Position.Y.Offset))
 end
-mini.Activated:Connect(toggleWindow)
 local function card(name,kind,x,y,w,h)
     shadow(body,x,y,w,h,11,1)
     local f=box(body,x,y,w,h,white,11,2)
@@ -2355,27 +2409,27 @@ local function card(name,kind,x,y,w,h)
     for i=0,1 do line(band,w-32+i*10,27,w-22+i*10,14,5,rgb(121,91,142)) end
     return f
 end
-local cfg=card("CONFIGURAÇÕES","gear",12,116,247,248)
-local obs=card("OBSERVAÇÃO","eye",12,376,247,124)
-local auto=card("AUTOMÁTICO","bolt",271,116,277,168)
-local farm=card("FARM OBSERVATION","target",271,296,277,156)
+local cfg=card("CONFIGURAÇÕES","gear",12,112,247,280)
+local obs=card("OBSERVAÇÃO","eye",12,404,247,100)
+local auto=card("AUTOMÁTICO","bolt",271,112,277,168)
+local farm=card("FARM OBSERVATION","target",271,292,277,156)
 local function options(title,values,selected,index)
-    local base=42+(index-1)*48
-    txt(cfg,title,15,base,217,20,14)
-    local y=base+24
-    shadow(cfg,12,y,223,33,8,1)
-    local surface=box(cfg,12,y,223,33,white,8,3)
+    local base=44+(index-1)*56
+    txt(cfg,title,14,base,217,16,12,soft)
+    local y=base+18
+    shadow(cfg,12,y,223,28,8,1)
+    local surface=box(cfg,12,y,223,28,white,7,3)
     surface.AnchorPoint=Vector2.new(.5,.5)
-    surface.Position=px(123.5,y+16.5)
+    surface.Position=px(123.5,y+14)
     grad(surface,rgb(42,35,50),rgb(30,26,38),80)
     local rim=edge(surface,rgb(216,172,236),1)
-    local value=txt(surface,values[selected],13,0,184,33,14,bright,Enum.Font.GothamMedium)
-    local caret=box(surface,192,8,18,18,nil,nil,4)
-    path(caret,{3,6,9,12,15,6},2.3,bright)
-    local btn=hit(surface,title,0,0,223,33)
+    local value=txt(surface,values[selected],12,0,184,28,13,bright,Enum.Font.GothamMedium)
+    local caret=box(surface,196,6,16,16,nil,nil,4)
+    path(caret,{3,5,8,10,13,5},2.1,bright)
+    local btn=hit(surface,title,0,0,223,28)
     -- Keep one popup per selector so a reversal starts at the current height.
-    local full=8+#values*33
-    local clip=box(body,21,121+y+34,229,0,nil,nil,30)
+    local full=8+#values*30
+    local clip=box(body,21,112+y+30,229,0,nil,nil,30)
     clip.Name="Menu_"..title
     clip.ClipsDescendants=true
     clip.Visible=false
@@ -2515,13 +2569,13 @@ toggle(auto,"Iniciar minimizado",118,40,Settings.startMinimized == true,true)
 toggle(farm,"Auto UP Observation V2",38,38,Settings.v2 == true)
 toggle(farm,"Farm Observation",76,38,Settings.farm == true)
 toggle(farm,"Hop Server",114,38,Settings.hop == true,true)
-txt(obs,"tempo",14,44,70,20,13,soft,Enum.Font.GothamMedium)
-timeLabel = txt(obs,formatClock(clockNow()),88,42,145,24,18,gold,Enum.Font.GothamBlack)
+txt(obs,"tempo",14,40,70,18,12,soft,Enum.Font.GothamMedium)
+timeLabel = txt(obs,formatClock(clockNow()),90,38,140,22,16,gold,Enum.Font.GothamBlack)
 timeLabel.TextXAlignment = Enum.TextXAlignment.Right
-local track=box(obs,13,74,221,11,white,6,2)
+local track=box(obs,13,66,221,10,white,5,2)
 grad(track,rgb(38,32,48),rgb(61,51,71))
 edge(track,rgb(158,122,183))
-local progressFill=box(track,0,0,0,11,rose,6,3)
+local progressFill=box(track,0,0,0,10,rose,5,3)
 local function paintKenBar()
     local ken = kenState.value or 0
     local ratio = math.clamp(ken / 5000, 0, 1)
@@ -2541,8 +2595,8 @@ local function paintKenBar()
     end
 end
 updateKenLabel = paintKenBar
-eye(obs,25,98)
-kenLabel = txt(obs,"0 / 5000",44,90,185,24,13)
+eye(obs,25,86)
+kenLabel = txt(obs,"0 / 5000",44,78,185,22,12)
 local badge=box(body,354,462,111,22,white,11,3)
 grad(badge,rgb(61,49,73),rgb(36,30,44))
 edge(badge,rgb(129,102,149))
@@ -2564,7 +2618,7 @@ local function visibility()
 end
 local hideButton=hit(footer,"Ocultar",443,4,112,41)
 hideButton.Activated:Connect(function()
-    if Input.KeyboardEnabled then visibility() else toggleWindow() end
+    visibility()
 end)
 local handle=hit(header,"Arrastar",0,0,461,102,9)
 handle.InputBegan:Connect(function(input)
@@ -3068,11 +3122,13 @@ do
             Settings.openBtnY = openBtn.AbsolutePosition.Y
             saveSettings()
         else
-            -- click: toggle main window
-            if hidden or minimized then
-                if minimized then toggleWindow() end
-                if hidden then reveal(true) end
+            -- full hide / show only
+            if hidden then
+                reveal(true)
             else
+                if minimized then
+                    minimized = false
+                end
                 reveal(false)
             end
         end
@@ -3093,7 +3149,7 @@ do
     end))
 
     local function refreshOpenBtn()
-        openBtn.Visible = hidden or minimized or (Settings.startMinimized == true and not gui.Enabled)
+        openBtn.Visible = hidden == true
     end
     -- expose for reveal/toggle
     getgenv().__ObsFarmOpenBtn = openBtn
@@ -3103,7 +3159,6 @@ do
     task.defer(function()
         if Settings.startMinimized then
             pcall(function()
-                if not minimized then toggleWindow() end
                 reveal(false)
             end)
         end
@@ -3121,7 +3176,7 @@ task.spawn(function()
     while alive and gui and gui.Parent do
         local btn = getgenv().__ObsFarmOpenBtn
         if btn and btn.Parent then
-            btn.Visible = hidden == true or minimized == true
+            btn.Visible = hidden == true
         end
         task.wait(0.25)
     end
