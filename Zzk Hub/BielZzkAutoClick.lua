@@ -1,4 +1,4 @@
--- BielZzk's AutoClick - rotinas de ataque portadas do TeddyHub.
+-- BielZzk's AutoClick
 -- Equipe uma arma. Jogadores so entram nos alvos quando a opcao estiver ligada.
 -- Inicia em espera. Raio automatico ajustavel, com padrao de 120 studs.
 -- O botao permite ligar manualmente e desligar. Configuracoes continuam no workspace.
