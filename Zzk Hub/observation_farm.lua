@@ -89,7 +89,7 @@ end
 -- ===================== configuração salva =====================
 local FOLDER = "Observation Farm"
 local FILE = FOLDER .. "/" .. (lp and lp.Name or "unknown") .. ".json"
-local Settings = { weapon = "Melee", speed = 300, clickMs = 200, v2 = false, farm = false, hop = false, team = "", autoTeam = true, buso = true, maxServerSec = 120 }
+local Settings = { weapon = "Melee", speed = 300, clickMs = 200, v2 = false, farm = false, hop = false, team = "", autoTeam = true, buso = true, maxServerSec = 120, startMinimized = false, farmSeconds = 0, openBtnX = nil, openBtnY = nil }
 do
     local ok, data = pcall(function() return HttpService:JSONDecode(readfile(FILE)) end)
     if ok and type(data) == "table" then
@@ -108,6 +108,9 @@ do
         Settings.clickMs = math.clamp(math.floor(cms + 0.5), 200, 1000)
     end
 end
+local farmClock, timeLabel
+local formatClock, clockNow, flushClock, syncClock, shouldClockRun, v2QuestInProgress
+
 local function saveSettings()
     pcall(function()
         if not isfolder(FOLDER) then makefolder(FOLDER) end
@@ -1627,6 +1630,7 @@ end)
 local function setFarm(key, on)
     Settings[key] = on
     saveSettings()
+    if type(syncClock) == "function" then pcall(syncClock) end
     runId[key] += 1
     if on then
         local id = runId[key]
@@ -1849,6 +1853,79 @@ connect(lp.Idled, function()
     vu:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
 end)
 
+
+-- ===================== farm session clock (memory + sparse JSON) =====================
+farmClock = {
+    accumulated = math.max(0, tonumber(Settings.farmSeconds) or 0),
+    startedAt = nil,
+    lastSave = 0,
+}
+timeLabel = nil
+
+function formatClock(sec)
+    sec = math.floor(math.max(0, tonumber(sec) or 0))
+    local h = math.floor(sec / 3600)
+    local m = math.floor((sec % 3600) / 60)
+    local s = sec % 60
+    return string.format("%02d:%02d:%02d", h, m, s)
+end
+
+function clockNow()
+    local t = farmClock.accumulated
+    if farmClock.startedAt then
+        t = t + (tick() - farmClock.startedAt)
+    end
+    return t
+end
+
+function flushClock(force)
+    if farmClock.startedAt then
+        farmClock.accumulated = farmClock.accumulated + (tick() - farmClock.startedAt)
+        farmClock.startedAt = tick()
+    end
+    Settings.farmSeconds = math.floor(farmClock.accumulated + 0.5)
+    local due = force or ((tick() - (farmClock.lastSave or 0)) >= 45)
+    if due then
+        saveSettings()
+        farmClock.lastSave = tick()
+    end
+end
+
+function v2QuestInProgress()
+    if kenState and kenState.v2Done then return false end
+    local step = 0
+    if type(citizenProgressNum) == "function" then
+        local ok, n = pcall(citizenProgressNum)
+        if ok and type(n) == "number" then step = n end
+    end
+    if step >= 0 and step < 3 then return true end
+    if type(hasItem) == "function" then
+        local ok, hat = pcall(hasItem, "Musketeer Hat")
+        if ok and hat and (kenState.value or 0) < 5000 then return true end
+    end
+    return false
+end
+
+function shouldClockRun()
+    if Settings.farm then return true end
+    if Settings.v2 and v2QuestInProgress() then return true end
+    return false
+end
+
+function syncClock()
+    local want = shouldClockRun()
+    if want and not farmClock.startedAt then
+        farmClock.startedAt = tick()
+    elseif (not want) and farmClock.startedAt then
+        farmClock.accumulated = farmClock.accumulated + (tick() - farmClock.startedAt)
+        farmClock.startedAt = nil
+        flushClock(true)
+    end
+    if timeLabel and timeLabel.Parent then
+        timeLabel.Text = formatClock(clockNow())
+    end
+end
+
 -- ===================== interface (Neko V2-2 animated) =====================
 local function buildNekoUI()
 local MASCOT_IMAGE = ""
@@ -1889,10 +1966,15 @@ local function _NekoOnToggle(title, enabled)
     elseif title == "Auto Buso Haki" then
         Settings.buso = enabled
         saveSettings()
+    elseif title == "Iniciar minimizado" then
+        Settings.startMinimized = enabled
+        saveSettings()
     elseif title == "Auto UP Observation V2" then
         setFarm("v2", enabled)
+        pcall(syncClock)
     elseif title == "Farm Observation" then
         setFarm("farm", enabled)
+        pcall(syncClock)
     elseif title == "Hop Server" then
         Settings.hop = enabled
         saveSettings()
@@ -2052,6 +2134,7 @@ local function listen(signal,fn) table.insert(external,signal:Connect(fn)) end
 local function cleanup()
     alive = false
     Settings.v2, Settings.farm = false, false
+    if type(flushClock) == "function" then pcall(flushClock, true) end
     pcall(stopMover)
     for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
     for _, c in ipairs(hopConns) do pcall(function() c:Disconnect() end) end
@@ -2272,12 +2355,12 @@ local function card(name,kind,x,y,w,h)
     for i=0,1 do line(band,w-32+i*10,27,w-22+i*10,14,5,rgb(121,91,142)) end
     return f
 end
-local cfg=card("CONFIGURAÇÕES","gear",12,121,247,320)
-local obs=card("OBSERVAÇÃO","eye",12,454,247,106)
-local auto=card("AUTOMÁTICO","bolt",271,121,277,130)
-local farm=card("FARM OBSERVATION","target",271,264,277,162)
+local cfg=card("CONFIGURAÇÕES","gear",12,116,247,248)
+local obs=card("OBSERVAÇÃO","eye",12,376,247,124)
+local auto=card("AUTOMÁTICO","bolt",271,116,277,168)
+local farm=card("FARM OBSERVATION","target",271,296,277,156)
 local function options(title,values,selected,index)
-    local base=47+(index-1)*62
+    local base=42+(index-1)*48
     txt(cfg,title,15,base,217,20,14)
     local y=base+24
     shadow(cfg,12,y,223,33,8,1)
@@ -2426,19 +2509,23 @@ local function toggle(p,title,y,h,enabled,last)
     row.MouseLeave:Connect(function() ease(outline,{Transparency=.82});ease(caption,{TextColor3=bright}) end)
     render(true)
 end
-toggle(auto,"Entrar automaticamente",40,44,Settings.autoTeam == true)
-toggle(auto,"Auto Buso Haki",84,44,Settings.buso == true,true)
-toggle(farm,"Auto UP Observation V2",39,41,Settings.v2 == true)
-toggle(farm,"Farm Observation",80,41,Settings.farm == true)
-toggle(farm,"Hop Server",121,40,Settings.hop == true,true)
-local track=box(obs,13,52,221,13,white,7,2)
+toggle(auto,"Entrar automaticamente",38,40,Settings.autoTeam == true)
+toggle(auto,"Auto Buso Haki",78,40,Settings.buso == true)
+toggle(auto,"Iniciar minimizado",118,40,Settings.startMinimized == true,true)
+toggle(farm,"Auto UP Observation V2",38,38,Settings.v2 == true)
+toggle(farm,"Farm Observation",76,38,Settings.farm == true)
+toggle(farm,"Hop Server",114,38,Settings.hop == true,true)
+txt(obs,"tempo",14,44,70,20,13,soft,Enum.Font.GothamMedium)
+timeLabel = txt(obs,formatClock(clockNow()),88,42,145,24,18,gold,Enum.Font.GothamBlack)
+timeLabel.TextXAlignment = Enum.TextXAlignment.Right
+local track=box(obs,13,74,221,11,white,6,2)
 grad(track,rgb(38,32,48),rgb(61,51,71))
 edge(track,rgb(158,122,183))
-local progressFill=box(track,0,0,0,13,rose,7,3)
+local progressFill=box(track,0,0,0,11,rose,6,3)
 local function paintKenBar()
     local ken = kenState.value or 0
     local ratio = math.clamp(ken / 5000, 0, 1)
-    progressFill.Size = UDim2.fromOffset(math.floor(221 * ratio), 13)
+    progressFill.Size = UDim2.fromOffset(math.floor(221 * ratio), 11)
     if kenLabel then
         kenLabel.Text = string.format("%d / 5000", ken)
         if kenState.v2Done then
@@ -2449,17 +2536,20 @@ local function paintKenBar()
             kenLabel.TextColor3 = bright
         end
     end
+    if timeLabel and timeLabel.Parent then
+        timeLabel.Text = formatClock(clockNow())
+    end
 end
 updateKenLabel = paintKenBar
-eye(obs,25,82)
-kenLabel = txt(obs,"0 / 5000",44,69,185,27,14)
-local badge=box(body,354,451,111,22,white,11,3)
+eye(obs,25,98)
+kenLabel = txt(obs,"0 / 5000",44,90,185,24,13)
+local badge=box(body,354,462,111,22,white,11,3)
 grad(badge,rgb(61,49,73),rgb(36,30,44))
 edge(badge,rgb(129,102,149))
 txt(badge,"ZzkHub",0,0,111,22,12,soft,Enum.Font.GothamMedium,3,Enum.TextXAlignment.Center)
-paw(body,327,462,-16);paw(body,491,462,16)
-line(body,280,462,306,462,1.5,rgb(154,115,179))
-line(body,512,462,539,462,1.5,rgb(154,115,179))
+paw(body,327,473,-16);paw(body,491,473,16)
+line(body,280,473,306,473,1.5,rgb(154,115,179))
+line(body,512,473,539,473,1.5,rgb(154,115,179))
 local footer=box(body,1,510,558,49,white,15,4)
 grad(footer,rgb(51,42,61),rgb(27,24,35),65)
 grad(edge(footer,white,1.5),rgb(132,91,166),lavender,20)
@@ -2852,7 +2942,191 @@ if MASCOT_IMAGE == "" then
     end
 end
 
+
+-- Floating top button (bounty-style, pink theme)
+do
+    local openGui = Instance.new("ScreenGui")
+    openGui.Name = "ObsFarm_OpenButton"
+    openGui.ResetOnSpawn = false
+    openGui.IgnoreGuiInset = true
+    openGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    openGui.DisplayOrder = 10005
+    local pg = (playerGui and playerGui.Parent) and playerGui or (lp and (lp:FindFirstChildOfClass("PlayerGui") or lp:FindFirstChild("PlayerGui")))
+    if not pg then
+        pcall(function() pg = lp:WaitForChild("PlayerGui", 5) end)
+    end
+    openGui.Parent = pg or game:GetService("CoreGui")
+
+    local openBtn = Instance.new("TextButton")
+    openBtn.Name = "OpenButton"
+    openBtn.AutoButtonColor = false
+    openBtn.Text = ""
+    openBtn.AnchorPoint = Vector2.new(0.5, 0)
+    local ox = tonumber(Settings.openBtnX)
+    local oy = tonumber(Settings.openBtnY)
+    if ox and oy then
+        openBtn.Position = UDim2.fromOffset(ox, oy)
+        openBtn.AnchorPoint = Vector2.new(0, 0)
+    else
+        openBtn.Position = UDim2.new(0.5, 0, 0, 6)
+    end
+    openBtn.Size = UDim2.fromOffset(0, 44)
+    openBtn.AutomaticSize = Enum.AutomaticSize.X
+    openBtn.BackgroundColor3 = rgb(28, 22, 36)
+    openBtn.BackgroundTransparency = 0.12
+    openBtn.BorderSizePixel = 0
+    openBtn.ZIndex = 100
+    openBtn.Visible = false
+    openBtn.Parent = openGui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = openBtn
+
+    local stroke = Instance.new("UIStroke")
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Thickness = 2
+    stroke.Color = Color3.new(1, 1, 1)
+    stroke.Parent = openBtn
+
+    local gradStroke = Instance.new("UIGradient")
+    gradStroke.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, rgb(246, 164, 221)),
+        ColorSequenceKeypoint.new(0.45, rgb(203, 143, 244)),
+        ColorSequenceKeypoint.new(1, rgb(187, 125, 245)),
+    })
+    gradStroke.Parent = stroke
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 14)
+    pad.PaddingRight = UDim.new(0, 18)
+    pad.Parent = openBtn
+
+    local list = Instance.new("UIListLayout")
+    list.FillDirection = Enum.FillDirection.Horizontal
+    list.VerticalAlignment = Enum.VerticalAlignment.Center
+    list.Padding = UDim.new(0, 8)
+    list.SortOrder = Enum.SortOrder.LayoutOrder
+    list.Parent = openBtn
+
+    local icon = Instance.new("ImageLabel")
+    icon.BackgroundTransparency = 1
+    icon.Size = UDim2.fromOffset(20, 20)
+    icon.Image = "rbxassetid://10709782497"
+    icon.ImageColor3 = rgb(242, 203, 255)
+    icon.LayoutOrder = 1
+    icon.ZIndex = 101
+    icon.Parent = openBtn
+
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Size = UDim2.fromOffset(0, 44)
+    label.AutomaticSize = Enum.AutomaticSize.X
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 14
+    label.TextColor3 = rgb(236, 230, 247)
+    label.Text = "Zzk hub"
+    label.LayoutOrder = 2
+    label.ZIndex = 101
+    label.Parent = openBtn
+
+    local scale = Instance.new("UIScale")
+    scale.Scale = 1
+    scale.Parent = openBtn
+
+    local drag = { active = false, moved = false, start = nil, origin = nil }
+    openBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            drag.active = true
+            drag.moved = false
+            drag.start = input.Position
+            drag.origin = openBtn.AbsolutePosition
+            ease(scale, { Scale = 0.94 }, 0.12)
+        end
+    end)
+    listen(UIS.InputChanged, function(input)
+        if not drag.active then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local delta = input.Position - drag.start
+        if delta.Magnitude > 4 then drag.moved = true end
+        if drag.moved then
+            openBtn.AnchorPoint = Vector2.new(0, 0)
+            local cam = workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
+            local nx = math.clamp(drag.origin.X + delta.X, 0, math.max(0, vp.X - openBtn.AbsoluteSize.X))
+            local ny = math.clamp(drag.origin.Y + delta.Y, 0, math.max(0, vp.Y - openBtn.AbsoluteSize.Y))
+            openBtn.Position = UDim2.fromOffset(nx, ny)
+        end
+    end)
+    listen(UIS.InputEnded, function(input)
+        if not drag.active then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        drag.active = false
+        ease(scale, { Scale = 1 }, 0.14)
+        if drag.moved then
+            Settings.openBtnX = openBtn.AbsolutePosition.X
+            Settings.openBtnY = openBtn.AbsolutePosition.Y
+            saveSettings()
+        else
+            -- click: toggle main window
+            if hidden or minimized then
+                if minimized then toggleWindow() end
+                if hidden then reveal(true) end
+            else
+                reveal(false)
+            end
+        end
+    end)
+
+    -- RGB stroke spin (pink palette)
+    table.insert(external, RunService.RenderStepped:Connect(function(dt)
+        if openBtn.Visible then
+            gradStroke.Rotation = (gradStroke.Rotation + dt * 90) % 360
+        end
+        -- clock tick
+        if type(syncClock) == "function" then
+            pcall(syncClock)
+            if farmClock.startedAt and (tick() - (farmClock.lastSave or 0)) >= 45 then
+                pcall(flushClock, false)
+            end
+        end
+    end))
+
+    local function refreshOpenBtn()
+        openBtn.Visible = hidden or minimized or (Settings.startMinimized == true and not gui.Enabled)
+    end
+    -- expose for reveal/toggle
+    getgenv().__ObsFarmOpenBtn = openBtn
+    getgenv().__ObsFarmRefreshOpen = refreshOpenBtn
+
+    -- After reveal hooks: patch by wrapping later
+    task.defer(function()
+        if Settings.startMinimized then
+            pcall(function()
+                if not minimized then toggleWindow() end
+                reveal(false)
+            end)
+        end
+        refreshOpenBtn()
+    end)
+
+    table.insert(external, openGui.Destroying:Connect(function() end))
+    local oldCleanupOpen = cleanup
+end
+
+
 reveal(true)
+-- keep open button in sync with window state
+task.spawn(function()
+    while alive and gui and gui.Parent do
+        local btn = getgenv().__ObsFarmOpenBtn
+        if btn and btn.Parent then
+            btn.Visible = hidden == true or minimized == true
+        end
+        task.wait(0.25)
+    end
+end)
+
 
 
 end
