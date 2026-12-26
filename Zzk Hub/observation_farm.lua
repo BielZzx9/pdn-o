@@ -696,22 +696,13 @@ local function collectFromBrowser(visited, limit)
         return {}
     end
     local candidates, seen = {}, {}
-    local pagesOk = 0
     local shapeLogged, fullSkipped = false, 0
-    for page = 1, 40 do
-        local ok, list = pcall(function()
-            return browser:InvokeServer(page)
-        end)
-        if not ok then
-            obsLog("browser page " .. page .. " err: " .. tostring(list):sub(1, 200))
-            break
-        end
+
+    local function ingestList(list)
         if type(list) ~= "table" then
-            obsLog("browser page " .. page .. " not table: " .. type(list))
-            break
+            return 0
         end
         local pageCount = 0
-        -- mapa jobId -> info
         for jobId, info in pairs(list) do
             pageCount += 1
             if not shapeLogged then
@@ -728,11 +719,9 @@ local function collectFromBrowser(visited, limit)
                 pushCandidate(candidates, seen, jobId, visited)
             end
             if #candidates >= limit then
-                obsLog(string.format("browser: %d candidates (page %d)", #candidates, page))
-                return candidates
+                return pageCount
             end
         end
-        -- array puro
         if pageCount == 0 and #list > 0 then
             for i = 1, #list do
                 local e = list[i]
@@ -742,18 +731,57 @@ local function collectFromBrowser(visited, limit)
                     pushCandidate(candidates, seen, e.id or e.jobId or e.JobId, visited)
                 end
                 if #candidates >= limit then
-                    return candidates
+                    return pageCount
                 end
             end
             pageCount = #list
         end
+        return pageCount
+    end
+
+    -- post-update: single InvokeServer("list") returns full map jobId -> {Region,Count,Bounty}
+    do
+        local ok, list = pcall(function()
+            return browser:InvokeServer("list")
+        end)
+        if ok and type(list) == "table" then
+            local n = 0
+            for _ in pairs(list) do n += 1 end
+            obsLog("browser list: entries=" .. n)
+            ingestList(list)
+            if #candidates > 0 then
+                obsLog(string.format("browser list: %d candidates (full skip %d)", #candidates, fullSkipped))
+                return candidates
+            end
+        else
+            obsLog("browser list fail: " .. tostring(list):sub(1, 80))
+        end
+    end
+
+    -- legacy page-based fallback
+    for page = 1, 40 do
+        local ok, list = pcall(function()
+            return browser:InvokeServer(page)
+        end)
+        if not ok then
+            obsLog("browser page " .. page .. " err: " .. tostring(list):sub(1, 200))
+            break
+        end
+        if type(list) ~= "table" then
+            obsLog("browser page " .. page .. " not table: " .. type(list))
+            break
+        end
+        local pageCount = ingestList(list)
+        if #candidates >= limit then
+            obsLog(string.format("browser: %d candidates (page %d)", #candidates, page))
+            return candidates
+        end
         if pageCount == 0 then
             break
         end
-        pagesOk += 1
         task.wait(0.05)
     end
-    obsLog(string.format("browser: %d candidates em %d pages (%d cheios ignorados)", #candidates, pagesOk, fullSkipped))
+    obsLog(string.format("browser: %d candidates (full skip %d)", #candidates, fullSkipped))
     return candidates
 end
 
@@ -954,8 +982,11 @@ local function HopServer(delaySec)
             or (RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("__ServerBrowser"))
         local ok, err = pcall(function()
             if browser then
-                browser:InvokeServer("teleport", target)
-            else
+                pcall(function() browser:InvokeServer("teleport", target) end)
+                pcall(function() browser:InvokeServer("join", target) end)
+                task.wait(1)
+            end
+            if tostring(game.JobId) == startJob then
                 game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, target, lp)
             end
         end)
