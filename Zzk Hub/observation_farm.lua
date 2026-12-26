@@ -1253,6 +1253,151 @@ local function findFruitHandle(fruitName)
     return nil
 end
 
+-- Citizen quest positions (Night Hub source)
+local CITIZEN_NPC = Vector3.new(-12445.1, 332.4, -7672.4)
+local MUSKETEER_HAT_POS = Vector3.new(-12513, 336.4, -9871.8)
+local FOREST_PIRATE_SPOT = Vector3.new(-13270, 332, -7900) -- área Forest Pirate / Sea 3
+
+local function citizenProgressNum()
+    -- Night Hub: Invoke("CitizenQuestProgress", "Citizen") → 1/2/3
+    local n = invokeCommF("CitizenQuestProgress", "Citizen")
+    if type(n) == "number" then return n end
+    -- fallback: tabela completa sem arg
+    local t = invokeCommF("CitizenQuestProgress")
+    if type(t) == "table" then
+        if t.FoundTreasure then return 3 end
+        if t.KilledBoss then return 2 end
+        if t.KilledBandits then return 1 end
+        return 0
+    end
+    return 0
+end
+
+local function hasMusketeerReady()
+    if hasItem("Musketeer Hat") then return true end
+    local progress = invokeCommF("CitizenQuestProgress")
+    if type(progress) == "table" and progress.KilledBandits and progress.KilledBoss and progress.FoundTreasure then
+        return true
+    end
+    if citizenProgressNum() >= 3 then return true end
+    return false
+end
+
+-- Auto Musketeer Hat (Citizen quest Sea 3) — portado do Night Hub
+local function doCitizenQuest()
+    local level = 0
+    pcall(function() level = tonumber(lp.Data.Level.Value) or 0 end)
+    if level < 1800 then
+        setStatus("Citizen quest: precisa level 1800 (atual " .. tostring(level) .. ")")
+        task.wait(3)
+        return false
+    end
+
+    if hasMusketeerReady() then
+        return true
+    end
+
+    local step = citizenProgressNum()
+    obsLog("CitizenQuest step=" .. tostring(step), false)
+
+    -- step 2: pegar o Musketeer Hat no chão
+    if step == 2 then
+        setStatus("Citizen: pegando Musketeer Hat")
+        toTarget(CFrame.new(MUSKETEER_HAT_POS + Vector3.new(0, 3, 0)))
+        task.wait(0.6)
+        -- tenta tocar qualquer BasePart próxima chamada Musketeer / Hat
+        local root = myRoot()
+        if root then
+            for _, obj in ipairs(workspace:GetDescendants()) do
+                if obj:IsA("BasePart") and (obj.Name:find("Musketeer") or obj.Name:find("Hat") or obj.Name:find("Treasure")) then
+                    local d = (obj.Position - MUSKETEER_HAT_POS).Magnitude
+                    if d < 40 then
+                        pcall(function()
+                            if firetouchinterest then
+                                firetouchinterest(root, obj, 0)
+                                firetouchinterest(root, obj, 1)
+                            end
+                        end)
+                    end
+                end
+            end
+            -- ProximityPrompt próximo
+            for _, obj in ipairs(workspace:GetDescendants()) do
+                if obj:IsA("ProximityPrompt") then
+                    local part = obj.Parent
+                    if part and part:IsA("BasePart") and (part.Position - MUSKETEER_HAT_POS).Magnitude < 25 then
+                        pcall(function()
+                            if fireproximityprompt then fireproximityprompt(obj) end
+                        end)
+                    end
+                end
+            end
+        end
+        task.wait(1.5)
+        if hasItem("Musketeer Hat") or citizenProgressNum() >= 3 then
+            setStatus("Citizen: Musketeer Hat ok")
+            return true
+        end
+        return false
+    end
+
+    -- step 1: matar Captain Elephant
+    if step == 1 then
+        setStatus("Citizen: caçando Captain Elephant")
+        local boss = CheckNameBoss("Captain Elephant") or DetectMob("Captain Elephant")
+        if not boss or not IsMobAlive(boss) then
+            -- tenta ir pra área do boss (Castle / Sea 3)
+            toTarget(CFrame.new(-13450, 350, -7750))
+            task.wait(1.2)
+            boss = CheckNameBoss("Captain Elephant") or DetectMob("Captain Elephant")
+        end
+        if boss and IsMobAlive(boss) then
+            sizepart(boss)
+            equipSelected()
+            toTarget(boss.HumanoidRootPart.CFrame * sideOffset())
+            ClickM1(boss, true)
+            task.wait(0.05)
+        else
+            setStatus("Citizen: esperando spawn Captain Elephant")
+            task.wait(2)
+        end
+        return false
+    end
+
+    -- step 0 / nil: pegar quest e farmar Forest Pirate
+    local title, questOn = questUI()
+    local onCitizen = questOn and (title:find("Forest") or title:find("Citizen") or title:find("Pirate"))
+    if not onCitizen then
+        setStatus("Citizen: pegando quest no NPC")
+        toTarget(CFrame.new(CITIZEN_NPC + Vector3.new(0, 3, 0)))
+        task.wait(0.5)
+        invokeCommF("StartQuest", "CitizenQuest", 1)
+        task.wait(0.8)
+        -- também tenta via progress remote (Night Hub Talk path)
+        invokeCommF("CitizenQuestProgress", "Citizen")
+        task.wait(0.5)
+        return false
+    end
+
+    setStatus("Citizen: farmando Forest Pirate")
+    local mob = DetectMob("Forest Pirate")
+    if not mob or not IsMobAlive(mob) then
+        toTarget(CFrame.new(FOREST_PIRATE_SPOT + Vector3.new(0, 30, 0)))
+        task.wait(1)
+        mob = DetectMob("Forest Pirate")
+    end
+    if mob and IsMobAlive(mob) then
+        sizepart(mob)
+        equipSelected()
+        toTarget(mob.HumanoidRootPart.CFrame * sideOffset())
+        ClickM1(mob)
+        task.wait(0.05)
+    else
+        task.wait(1.5)
+    end
+    return false
+end
+
 local function kenV2Missing()
     local miss = {}
     local level = 0
@@ -1260,9 +1405,7 @@ local function kenV2Missing()
     if level < 1800 then table.insert(miss, "level 1800") end
     local ken = pollKenStatus(true) or 0
     if ken < 5000 then table.insert(miss, "Instinct EXP 5000") end
-    local progress = invokeCommF("CitizenQuestProgress")
-    local foundTreasure = type(progress) == "table" and progress.KilledBandits and progress.KilledBoss and progress.FoundTreasure
-    if not foundTreasure and not hasItem("Musketeer Hat") then
+    if not hasMusketeerReady() then
         table.insert(miss, "Citizen quest / Musketeer Hat")
     end
     local beli = 0
@@ -1295,9 +1438,15 @@ local function ObservationV2()
         return
     end
 
+    -- 1) Musketeer Hat / Citizen quest (obrigatório pro V2)
+    if not hasMusketeerReady() then
+        doCitizenQuest()
+        return
+    end
+
     local missing = kenV2Missing()
     if missing then
-        -- ainda sem 5k: treina no Marine Commodore (Sea3) se farm off
+        -- ainda sem 5k: treina no Marine Commodore (Sea3)
         local ken = pollKenStatus(true) or 0
         if ken < 5000 then
             local spot = KEN_SPOTS.Sea3
@@ -1325,6 +1474,7 @@ local function ObservationV2()
             end
             return
         end
+        -- 5k ok mas ainda falta algo (ex: Beli)
         setStatus("Observation V2: precisa " .. missing)
         task.wait(2)
         return
