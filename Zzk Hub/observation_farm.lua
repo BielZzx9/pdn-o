@@ -1218,13 +1218,42 @@ end
 
 -- ===================== Auto UP Observation V2 =====================
 local function questUI()
-    local ok, main = pcall(function() return lp.PlayerGui.Main.Quest end)
-    if not ok or not main then return "", false end
-    local title = ""
-    pcall(function()
-        title = main.Container.QuestTitle.Title.Text or ""
-    end)
-    return title, main.Visible == true
+    -- BF atual: HUDRoot...QuestWindow.Title_1  | legado: Main.Quest
+    local pg = lp:FindFirstChild("PlayerGui")
+    if not pg then return "", false end
+
+    local qw = pg:FindFirstChild("QuestWindow", true)
+    if qw and qw:IsA("GuiObject") and qw.Visible then
+        local title = ""
+        local t1 = qw:FindFirstChild("Title_1")
+        if t1 and (t1:IsA("TextLabel") or t1:IsA("TextButton")) then
+            title = tostring(t1.Text or "")
+        end
+        if title == "" then
+            for _, d in ipairs(qw:GetDescendants()) do
+                if d:IsA("TextLabel") or d:IsA("TextButton") then
+                    local t = tostring(d.Text or "")
+                    local up = string.upper(t)
+                    if #t > 5 and not up:find("QUEST") and not t:find("Reward") and not t:find("EXP") and not t:find("$") and t ~= "+" then
+                        title = t
+                        break
+                    end
+                end
+            end
+        end
+        return title, true
+    end
+
+    local main = pg:FindFirstChild("Main") or pg:FindFirstChild("Main (minimal)")
+    local q = main and main:FindFirstChild("Quest")
+    if q then
+        local title = ""
+        pcall(function()
+            title = q.Container.QuestTitle.Title.Text or ""
+        end)
+        return title, q.Visible == true
+    end
+    return "", false
 end
 
 local function sideOffset()
@@ -1366,17 +1395,23 @@ local function doCitizenQuest()
 
     -- step 0 / nil: pegar quest e farmar Forest Pirate
     local title, questOn = questUI()
-    local onCitizen = questOn and (title:find("Forest") or title:find("Citizen") or title:find("Pirate"))
+    local low = string.lower(tostring(title or ""))
+    local onCitizen = questOn and (low:find("forest") ~= nil or low:find("citizen") ~= nil or (low:find("pirate") ~= nil and low:find("defeat") ~= nil))
+    obsLog("questUI on=" .. tostring(questOn) .. " title=" .. tostring(title):sub(1, 60), false)
     if not onCitizen then
         setStatus("Citizen: pegando quest no NPC")
         toTarget(CFrame.new(CITIZEN_NPC + Vector3.new(0, 3, 0)))
         task.wait(0.5)
         invokeCommF("StartQuest", "CitizenQuest", 1)
         task.wait(0.8)
-        -- também tenta via progress remote (Night Hub Talk path)
         invokeCommF("CitizenQuestProgress", "Citizen")
         task.wait(0.5)
-        return false
+        title, questOn = questUI()
+        low = string.lower(tostring(title or ""))
+        onCitizen = questOn and (low:find("forest") ~= nil or low:find("citizen") ~= nil or (low:find("pirate") ~= nil and low:find("defeat") ~= nil))
+        if not onCitizen then
+            return false
+        end
     end
 
     setStatus("Citizen: farmando Forest Pirate")
