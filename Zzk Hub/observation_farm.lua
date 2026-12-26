@@ -1025,7 +1025,79 @@ local function HopServer(delaySec)
     obsLog("HopServer end")
 end
 
+-- ===================== Seas / Ken spots (Night Hub style) =====================
+local SEA_PLACE = {
+    [2753915549] = "Sea1",
+    [4442272183] = "Sea2",
+    [7449423635] = "Sea3",
+    [79091703265657] = "Sea2", -- alt place id
+}
+local SEA_TRAVEL = {
+    Sea1 = "TravelMain",
+    Sea2 = "TravelDressrosa",
+    Sea3 = "TravelZou",
+}
+-- NPC de dodge/EXP por mar (mesmo do Night Hub)
+local KEN_SPOTS = {
+    Sea1 = { Mob = "Galley Captain", Position = Vector3.new(5533, 88, 4852) },
+    Sea2 = { Mob = "Snow Lurker", Position = Vector3.new(5587, 58, -6608) },
+    Sea3 = { Mob = "Marine Commodore", Position = Vector3.new(2452, 27, -6490) },
+}
+local V2_NPC = {
+    HungryMan = Vector3.new(-10921, 620, -10270),
+    Citizen = Vector3.new(-12442, 331, -7676),
+    KenWait = Vector3.new(-12513.8, 336.167, -9872.91),
+}
+local KEN_FRUITS = { "Apple", "Banana", "Pineapple" }
+
+local function getCurrentSea()
+    local byId = SEA_PLACE[game.PlaceId]
+    if byId then return byId end
+    -- fallback by world name / common attrs
+    local ok, name = pcall(function()
+        return tostring(workspace:GetAttribute("Sea") or workspace:GetAttribute("World") or "")
+    end)
+    if ok then
+        local n = string.lower(name)
+        if n:find("3") or n:find("zou") then return "Sea3" end
+        if n:find("2") or n:find("dress") then return "Sea2" end
+        if n:find("1") or n:find("main") then return "Sea1" end
+    end
+    return "Sea3"
+end
+
+local function goSea(targetSea)
+    if getCurrentSea() == targetSea then
+        return true
+    end
+    local remote = SEA_TRAVEL[targetSea]
+    if not remote then
+        return false
+    end
+    setStatus("Trocando para " .. targetSea .. "...")
+    obsLog("goSea " .. tostring(getCurrentSea()) .. " -> " .. targetSea)
+    local before = game.PlaceId
+    pcall(function()
+        invokeCommF(remote)
+    end)
+    -- espera teleport / troca de place
+    local t0 = tick()
+    while tick() - t0 < 25 do
+        if game.PlaceId ~= before or getCurrentSea() == targetSea then
+            task.wait(2)
+            return getCurrentSea() == targetSea or game.PlaceId ~= before
+        end
+        task.wait(0.5)
+    end
+    return getCurrentSea() == targetSea
+end
+
+local function hasItem(name)
+    return DetectItemPlr(name) ~= nil
+end
+
 -- ===================== Farm Observation =====================
+
 local function blurOn()
     local blur = Lighting:FindFirstChild("Blur")
     return blur and blur.Enabled
@@ -1067,14 +1139,24 @@ local function FarmObservation()
         return
     end
 
-    local mobName = (game.PlaceId == 4442272183 or game.PlaceId == 79091703265657) and "Marine Captain" or "Marine Commodore"
+    local sea = getCurrentSea()
+    local spot = KEN_SPOTS[sea] or KEN_SPOTS.Sea3
+    local mobName = spot.Mob
     local mob = DetectMob(mobName)
     local spawnPart = not mob and DetectPartSpawnMob(mobName)
     local anchor = mob and mob.HumanoidRootPart or spawnPart
-    if not anchor then
-        statusWithKen(mobName .. " sumiu")
+    if not anchor and spot.Position then
+        -- ancora no ponto fixo do Night Hub enquanto spawn sobe
+        statusWithKen(mobName .. " — indo ao spot " .. sea)
+        toTarget(CFrame.new(spot.Position + Vector3.new(0, 40, 0)))
         task.wait(1)
-        -- se ficou sem NPC por tempo demais, hopa
+        mob = DetectMob(mobName)
+        spawnPart = not mob and DetectPartSpawnMob(mobName)
+        anchor = mob and mob.HumanoidRootPart or spawnPart
+    end
+    if not anchor then
+        statusWithKen(mobName .. " sumiu (" .. sea .. ")")
+        task.wait(1)
         if Settings.hop and serverTimeLimitReached() then
             forceHopIfNeeded("sem NPC + limite server")
         end
@@ -1133,12 +1215,14 @@ local function FarmObservation()
 end
 
 -- ===================== Auto UP Observation V2 =====================
-local NPC_POS = Vector3.new(-12441.5908203125, 331.4884948730469, -7676.197265625)
-
 local function questUI()
     local ok, main = pcall(function() return lp.PlayerGui.Main.Quest end)
-    if not ok then return "", false end
-    return main.Container.QuestTitle.Title.Text, main.Visible
+    if not ok or not main then return "", false end
+    local title = ""
+    pcall(function()
+        title = main.Container.QuestTitle.Title.Text or ""
+    end)
+    return title, main.Visible == true
 end
 
 local function sideOffset()
@@ -1152,134 +1236,153 @@ local function fight(mob, stopWhen)
         equipSelected()
         ClickM1(mob)
         toTarget(mob.HumanoidRootPart.CFrame * sideOffset())
-    until not IsMobAlive(mob) or not Settings.v2 or stopWhen and stopWhen()
+    until not IsMobAlive(mob) or not Settings.v2 or (stopWhen and stopWhen())
 end
 
-local function startCitizenQuest()
-    invokeCommF("StartQuest", "CitizenQuest", 1)
+local function findFruitHandle(fruitName)
+    local spawner = workspace:FindFirstChild(fruitName .. "Spawner")
+    local tool = spawner and (spawner:FindFirstChild(fruitName) or spawner:FindFirstChildOfClass("Tool"))
+    if not tool then
+        tool = workspace:FindFirstChild(fruitName)
+    end
+    if tool then
+        return tool:FindFirstChild("Handle") or (tool:IsA("BasePart") and tool) or nil
+    end
+    return nil
 end
 
-local function nearNPC()
-    return lp:DistanceFromCharacter(NPC_POS) < 10
+local function kenV2Missing()
+    local miss = {}
+    local level = 0
+    pcall(function() level = tonumber(lp.Data.Level.Value) or 0 end)
+    if level < 1800 then table.insert(miss, "level 1800") end
+    local ken = pollKenStatus(true) or 0
+    if ken < 5000 then table.insert(miss, "Instinct EXP 5000") end
+    local progress = invokeCommF("CitizenQuestProgress")
+    local foundTreasure = type(progress) == "table" and progress.KilledBandits and progress.KilledBoss and progress.FoundTreasure
+    if not foundTreasure and not hasItem("Musketeer Hat") then
+        table.insert(miss, "Citizen quest / Musketeer Hat")
+    end
+    local beli = 0
+    pcall(function() beli = tonumber(lp.Data.Beli.Value) or 0 end)
+    if beli < 5000000 then table.insert(miss, "5M Beli") end
+    if #miss == 0 then return nil end
+    return table.concat(miss, ", ")
 end
 
 local function ObservationV2()
-    local ken = pollKenStatus(true)
-    updateKenLabel()
-    if kenState.v2Done then
+    if kenState.v2Done or hasItem("Instinct V2") then
+        kenState.v2Done = true
+        updateKenLabel()
         setStatus("Observation V2: já feito")
         Settings.v2 = false
         saveSettings()
         task.wait(1)
         return
     end
-    -- V2 não faz nada até Ken 5k (farm observation sobe o ken antes)
-    if ken < 5000 then
-        setStatus("V2 aguardando Ken 5k (" .. tostring(ken) .. "/5000)")
+
+    -- força Sea 3 (TravelZou) se não estiver no mar certo
+    if getCurrentSea() ~= "Sea3" then
+        setStatus("Observation V2: indo ao Sea 3...")
+        if not goSea("Sea3") then
+            setStatus("Observation V2: falha ao ir Sea 3, retry")
+            task.wait(3)
+            return
+        end
+        task.wait(1)
+        return
+    end
+
+    local missing = kenV2Missing()
+    if missing then
+        -- ainda sem 5k: treina no Marine Commodore (Sea3) se farm off
+        local ken = pollKenStatus(true) or 0
+        if ken < 5000 then
+            local spot = KEN_SPOTS.Sea3
+            local mob = DetectMob(spot.Mob)
+            if not mob then
+                toTarget(CFrame.new(spot.Position + Vector3.new(0, 40, 0)))
+                task.wait(1)
+                mob = DetectMob(spot.Mob)
+            end
+            if mob and IsMobAlive(mob) then
+                if not blurOn() then
+                    setStatus("V2 prep: ligando obs (" .. ken .. "/5000)")
+                    pressKey("E")
+                    task.wait(0.2)
+                    toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 50))
+                    task.wait(2)
+                else
+                    setStatus("V2 prep: treinando " .. spot.Mob .. " (" .. ken .. "/5000)")
+                    toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3))
+                    task.wait(0.1)
+                end
+            else
+                setStatus("V2 prep: faltando " .. missing)
+                task.wait(2)
+            end
+            return
+        end
+        setStatus("Observation V2: precisa " .. missing)
         task.wait(2)
         return
     end
-    -- garante farm/hop off na missão
-    if Settings.farm or Settings.hop then
-        Settings.farm, Settings.hop = false, false
-        saveSettings()
+
+    -- tem Fruit Bowl → entrega no Hungry Man
+    if hasItem("Fruit Bowl") then
+        setStatus("Observation V2: entregando Fruit Bowl")
+        toTarget(CFrame.new(V2_NPC.HungryMan))
+        task.wait(0.5)
+        invokeCommF("KenTalk2", "Start")
+        task.wait(0.4)
+        local buy = invokeCommF("KenTalk2", "Buy")
+        if buy == 0 or hasItem("Instinct V2") then
+            kenState.v2Done = true
+            updateKenLabel()
+            setStatus("Observation V2: concluído!")
+            Settings.v2 = false
+            saveSettings()
+            return
+        end
+        task.wait(1)
+        return
     end
-    local progress = invokeCommF("CitizenQuestProgress", "Citizen")
-    local title, visible = questUI()
-    if progress == 0 then
-        if visible and title:find("Forest Pirate") and title:find("50") then
-            setStatus("Observation V2: Forest Pirate")
-            local mob = DetectMob("Forest Pirate")
-            if mob then
-                fight(mob)
-            else
-                local part = DetectPartSpawnMob("Forest Pirate", true)
-                if part then
-                    Instance.new("IntValue", part).Name = "Ignored"
-                    repeat
-                        task.wait()
-                        toTarget(part.CFrame * CFrame.new(0, 60, 0))
-                    until (part.Position - myRoot().Position).Magnitude <= 100 or DetectMob("Forest Pirate") or not Settings.v2
-                    task.wait(1)
-                else
-                    DeleteIgnoredMobSpawn()
-                end
-            end
-        elseif nearNPC() then
-            startCitizenQuest()
-        else
-            setStatus("Observation V2: indo ao NPC do Citizen")
-            toTarget(CFrame.new(NPC_POS))
-        end
-    elseif progress == 1 then
-        if visible and title:find("Captain Elephant") and title:find("1") then
-            local boss = CheckNameBoss("Captain Elephant")
-            if boss then
-                setStatus("Observation V2: Captain Elephant")
-                fight(boss)
-            else
-                setStatus("Observation V2: aguardando Captain Elephant")
-                task.wait(5)
-            end
-        elseif nearNPC() then
-            startCitizenQuest()
-        else
-            toTarget(CFrame.new(NPC_POS))
-        end
-    elseif progress == 2 then
-        setStatus("Observation V2: indo ao Ken")
-        toTarget(CFrame.new(-12513.8, 336.167, -9872.91))
-    elseif progress == 3 then
-        local status = tonumber((string.gsub(tostring(invokeCommF("KenTalk", "Status")), "%D", ""))) or 0
-        if status >= 5000 then
-            invokeCommF("KenTalk2", "Start")
-            local hasFruits = DetectItemPlr("Pineapple") and DetectItemPlr("Apple") and DetectItemPlr("Banana")
-            if lp.Data.Beli.Value >= 5000000 and (hasFruits or DetectItemPlr("Fruit Bowl")) then
-                setStatus("Observation V2: comprando com o Ken")
-                invokeCommF("CitizenQuestProgress", "Citizen")
-                invokeCommF("KenTalk2", "Buy")
-                kenState.v2Done = true
-                updateKenLabel()
-            else
-                setStatus("Observation V2: coletando frutas")
-                for _, spawnerName in ipairs({ "PineappleSpawner", "BananaSpawner", "AppleSpawner" }) do
-                    local spawner = workspace:FindFirstChild(spawnerName)
-                    local fruit = spawner and spawner:FindFirstChildOfClass("Tool")
-                    if fruit and type(firetouchinterest) == "function" then
-                        firetouchinterest(myRoot(), fruit.Handle, 0)
-                    elseif spawner then
-                        task.wait(3)
-                    end
-                end
-            end
-        else
-            local target
-            for _, m in ipairs(workspace.Enemies:GetChildren()) do
-                if m:IsA("Model") and m.Name == "Marine Commodore" and m:FindFirstChild("HumanoidRootPart")
-                    and m.Humanoid.Health > 0 then
-                    target = m
-                end
-            end
-            if not blurOn() then
-                setStatus("Observation V2: ligando a observação")
-                if target then toTarget(target.HumanoidRootPart.CFrame * CFrame.new(0, 0, 50)) end
-                pressKey("E")
-                task.wait(2)
-            elseif not target then
-                local part = DetectPartSpawnMob("Marine Commodore")
-                if part then toTarget(part.CFrame * CFrame.new(0, 60, 0)) end
-            else
-                setStatus("Observation V2: treinando no Marine Commodore")
-                repeat
-                    task.wait()
-                    toTarget(target.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3))
-                until not Settings.v2 or not blurOn()
-            end
+
+    -- falta alguma fruta → pega no mapa
+    local needFruit = nil
+    for _, fname in ipairs(KEN_FRUITS) do
+        if not hasItem(fname) then
+            needFruit = fname
+            break
         end
     end
+    if needFruit then
+        setStatus("Observation V2: pegando " .. needFruit)
+        local handle = findFruitHandle(needFruit)
+        if handle then
+            toTarget(CFrame.new(handle.Position))
+            task.wait(0.3)
+            if type(firetouchinterest) == "function" and myRoot() then
+                pcall(firetouchinterest, myRoot(), handle, 0)
+                pcall(firetouchinterest, myRoot(), handle, 1)
+            end
+            task.wait(0.8)
+        else
+            task.wait(3)
+        end
+        return
+    end
+
+    -- tem as 3 frutas → Citizen monta o bowl
+    setStatus("Observation V2: montando Fruit Bowl (Citizen)")
+    toTarget(CFrame.new(V2_NPC.Citizen))
+    task.wait(0.4)
+    invokeCommF("CitizenQuestProgress", "Citizen")
+    task.wait(1)
 end
 
 -- ===================== controle dos farms =====================
+
 local runId = { v2 = 0, farm = 0 }
 local runners = { v2 = ObservationV2, farm = FarmObservation }
 
