@@ -89,7 +89,7 @@ end
 -- ===================== configuração salva =====================
 local FOLDER = "Observation Farm"
 local FILE = FOLDER .. "/" .. (lp and lp.Name or "unknown") .. ".json"
-local Settings = { weapon = "Melee", speed = 300, clickMs = 200, v2 = false, farm = false, hop = false, team = "", autoTeam = true, buso = true, maxServerSec = 120, startMinimized = false, farmSeconds = 0, openBtnX = nil, openBtnY = nil }
+local Settings = { weapon = "Melee", speed = 300, v2 = false, farm = false, hop = false, team = "", autoTeam = true, buso = true, maxServerSec = 120, startMinimized = false, farmSeconds = 0, openBtnX = nil, openBtnY = nil }
 do
     local ok, data = pcall(function() return HttpService:JSONDecode(readfile(FILE)) end)
     if ok and type(data) == "table" then
@@ -100,12 +100,6 @@ do
     -- Blox Fruit removido das opções
     if Settings.weapon == "Blox Fruit" then
         Settings.weapon = "Melee"
-    end
-    local cms = tonumber(Settings.clickMs)
-    if not cms then
-        Settings.clickMs = 200
-    else
-        Settings.clickMs = math.clamp(math.floor(cms + 0.5), 200, 1000)
     end
 end
 local farmClock, timeLabel
@@ -450,144 +444,216 @@ connect(RunService.Stepped, function()
     end
 end)
 
--- ===================== combate (portado: attackMelee / UseFruitM1) =====================
-local Net, CombatUtil, MouseMod, RegisterAttack, RegisterHit
-local function ensureCombat()
-    if RegisterAttack and RegisterHit and CombatUtil then
-        return true
-    end
-    local ok = pcall(function()
-        if not RS:FindFirstChild("Modules") then
-            RS:WaitForChild("Modules", 5)
-        end
-        Net = Net or require(RS.Modules.Net)
-        CombatUtil = CombatUtil or require(RS.Modules.CombatUtil)
-        pcall(function() MouseMod = MouseMod or require(RS.Mouse) end)
-        RegisterAttack = RegisterAttack or (RS.Modules.Net:FindFirstChild("RE/RegisterAttack") or RS.Modules.Net:WaitForChild("RE/RegisterAttack", 5))
-        RegisterHit = RegisterHit or Net:RemoteEvent("RegisterHit", true)
-    end)
-    return ok and RegisterAttack ~= nil and CombatUtil ~= nil
-end
--- tenta cedo, sem travar
-task.spawn(ensureCombat)
+-- ===================== combate (metodo do BielZzk's AutoClick) =====================
+-- [ObsPatch v1] Tres rotinas rodam em paralelo enquanto o farm estiver batendo
+-- (ClickM1 renova a janela de atividade):
+--   validatedAttack: seed + RegisterAttack + RegisterHit em todas as partes + remote de validacao
+--   fastAttack:      uma parte por alvo a cada ATTACK_RATE
+--   npcAttack:       um registro por NPC a cada frame
+-- Alvos: so NPCs de workspace.Enemies a ate 60 studs (teto que o servidor aceita).
+local CLICK_STEP = 0.1
+local ATTACK_RATE = 0.1
+local CLICK_RANGE = 60
+local CLICK_WINDOW = 0.35
 
-local HIT_LIMBS = {
-    RightUpperArm = true, RightLowerArm = true, RightHand = true, RightUpperLeg = true, RightLowerLeg = true,
-    RightFoot = true, LeftUpperArm = true, LeftLowerArm = true, LeftHand = true, LeftUpperLeg = true,
-    LeftLowerLeg = true, LeftFoot = true, UpperTorso = true, LowerTorso = true, Head = true,
+local clickState = {
+    activeUntil = 0, started = false, busy = false, busySince = 0,
+    lastErr = nil, lastWarn = 0, validation = nil, validationId = nil, lastScan = 0,
 }
+local clickNet, RegisterAttack, RegisterHit
+local hookedFolders = {}
 
-local function partsNear(model, pos, range)
-    local out = {}
-    for _, p in ipairs(model:GetChildren()) do
-        if p:IsA("BasePart") and (p.Position - pos).Magnitude <= range then table.insert(out, p) end
+local function scanValidation()
+    clickState.lastScan = tick()
+    local function inspect(inst)
+        local id = inst:GetAttribute("Id")
+        if inst:IsA("RemoteEvent") and id then
+            clickState.validation, clickState.validationId = inst, id
+        end
     end
-    return out
-end
-
-local function getBladeHits(char, range)
-    local hits = {}
-    local origin = char.HumanoidRootPart
-    for _, enemy in ipairs(workspace.Enemies:GetChildren()) do
-        if enemy:IsDescendantOf(workspace) and enemy ~= char and enemy:FindFirstChild("HumanoidRootPart") then
-            local hrp = enemy.HumanoidRootPart
-            local reach = Players:GetPlayerFromCharacter(enemy) and range / 1.5 or range
-            local probes = { hrp.Position }
-            if hrp.Size.Y > 5 then table.insert(probes, (hrp.CFrame * CFrame.new(0, -hrp.Size.Y * 1.5 + 3, 0)).Position) end
-            for _, probe in ipairs(probes) do
-                if (probe - origin.Position).Magnitude < 10 + reach + hrp.Size.X / 2 then
-                    for _, part in ipairs(partsNear(enemy, origin.Position, reach + hrp.Size.X / 2)) do
-                        table.insert(hits, part)
-                    end
-                    break
-                end
+    for _, folderName in ipairs({ "Util", "Common", "Remotes", "Assets", "FX" }) do
+        local folder = RS:FindFirstChild(folderName)
+        if folder then
+            for _, inst in ipairs(folder:GetChildren()) do inspect(inst) end
+            if not hookedFolders[folder] then
+                hookedFolders[folder] = true
+                connect(folder.ChildAdded, inspect)
             end
         end
     end
-    return hits
 end
 
-local function AttackAOE(range)
-    if not ensureCombat() then return nil end
-    local char = lp.Character
-    local found, seen = {}, {}
-    for _, part in ipairs(getBladeHits(char, range or 80)) do
-        local rig = CombatUtil:GetRigOfHitPart(part)
-        if rig and not seen[rig] and HIT_LIMBS[part.Name] and CombatUtil:IsVulnerable(rig) and rig ~= char then
-            table.insert(found, { rig, part })
-            seen[rig] = true
-        end
-    end
-    return #found > 0 and found or nil
-end
-
-local combo = 1
-local function attackMelee(range)
-    if not ensureCombat() then return end
-    local char = lp.Character
-    local tool = char and char:FindFirstChildOfClass("Tool")
-    if not tool then return end
-    local targets = AttackAOE(range)
-    if not targets then return end
-    local hum = char.Humanoid
-    local cache = CombatUtil:GetMovesetAnimCache(hum)
-    if not cache then return end
-    local weaponName = CombatUtil:GetWeaponName(tool)
-    local data = CombatUtil:GetWeaponData(weaponName)
-    if CombatUtil:CanAttack(hum.RootPart.Parent, data.WeaponType) then
-        combo += 1
-        if combo > #data.Moveset.Basic then combo = 1 end
-        local track = cache[CombatUtil:GetPureWeaponName(weaponName) .. "-basic" .. combo]
-        local speed = track:GetAttribute("SpeedMult") or 1
-        RegisterAttack:FireServer(track.Length / speed)
-        RegisterHit:FireServer(table.remove(targets, 1)[2], targets)
-        track:Play(0.1, 1, speed)
-    end
-end
-
-local fruitCombo = 1
-local function UseFruitM1(target)
-    local char = lp.Character
-    local root = char and (char.PrimaryPart or char:FindFirstChild("HumanoidRootPart"))
-    if not root or not target or not target.PrimaryPart then return false end
-    local aim = target.PrimaryPart.Position
-    local toward = (aim - root.Position).Unit
-    local fruit = NameWeapon("Blox Fruit")
-    local tool = fruit and char:FindFirstChild(fruit)
-    if not tool then return false end
-    local left, rf, re = tool:FindFirstChild("LeftClickRemote"), tool:FindFirstChild("RemoteFunction"), tool:FindFirstChild("RemoteEvent")
-    if not left and rf then
-        if re then re:FireServer(aim) end
-        rf:InvokeServer("TAP")
+local function resolveClick()
+    if clickNet and clickNet.Parent and RegisterAttack and RegisterAttack.Parent
+        and RegisterHit and RegisterHit.Parent then
         return true
     end
-    if left and fruit == "Mammoth-Mammoth" then
-        left:FireServer(aim)
-        return true
-    end
-    if left then
-        fruitCombo += 1
-        if fruitCombo > 5 then fruitCombo = 1 end
-        left:FireServer(toward, fruitCombo)
-        return true
-    end
-    return false
+    local modules = RS:FindFirstChild("Modules")
+    clickNet = modules and modules:FindFirstChild("Net")
+    RegisterAttack = clickNet and clickNet:FindFirstChild("RE/RegisterAttack")
+    RegisterHit = clickNet and clickNet:FindFirstChild("RE/RegisterHit")
+    return clickNet ~= nil and RegisterAttack ~= nil and RegisterHit ~= nil
 end
 
-local lastClickAt = 0
-local function ClickM1(mob, big)
-    local root = myRoot()
-    if not (root and mob and mob:FindFirstChild("HumanoidRootPart") and mob.Humanoid.Health > 0
-        and (root.Position - mob.HumanoidRootPart.Position).Magnitude < 70) then return end
-    local delay = (tonumber(Settings.clickMs) or 200) / 1000
-    if (tick() - lastClickAt) < delay then return end
-    if Settings.weapon == "Blox Fruit" and UseFruitM1(mob) then
-        lastClickAt = tick()
+local function charAlive(character)
+    local humanoid = character and character:FindFirstChild("Humanoid")
+    return humanoid ~= nil and humanoid.Health > 0
+end
+
+local function attackContext()
+    local character = lp.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local tool = character and character:FindFirstChildOfClass("Tool")
+    if not alive or tick() >= clickState.activeUntil or not root or not tool or not charAlive(character) then
         return
     end
-    if lp.Character and lp.Character:FindFirstChild("Stun") and lp.Character.Stun.Value ~= 0 then return end
-    attackMelee(big and 80 or 30)
-    lastClickAt = tick()
+    local weaponType = tool:GetAttribute("WeaponType") or tool.ToolTip
+    if weaponType == "Gun" or tool.ToolTip == "Gun" then return end
+    return character, root, tool
+end
+
+local function collectTargets(character, root, allParts, npcsOnly)
+    local targets = {}
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not enemies then return targets end
+    for _, enemy in ipairs(enemies:GetChildren()) do
+        local enemyRoot = enemy:FindFirstChild("HumanoidRootPart")
+        if enemy ~= character and enemyRoot and charAlive(enemy)
+            and Players:GetPlayerFromCharacter(enemy) == nil
+            and (not enemy:GetAttribute("EscapeKey") or env.DoingEscapeQuest)
+            and (enemyRoot.Position - root.Position).Magnitude <= CLICK_RANGE then
+            if allParts then
+                for _, part in ipairs(enemy:GetChildren()) do
+                    if part:IsA("BasePart") then targets[#targets + 1] = { enemy, part } end
+                end
+            else
+                local part = npcsOnly and enemyRoot or enemy:FindFirstChild("Head") or enemy.PrimaryPart
+                if part then targets[#targets + 1] = { enemy, part } end
+            end
+        end
+    end
+    return targets
+end
+
+local function validatedAttack()
+    local character, root, tool = attackContext()
+    if not character then return end
+    local targets = collectTargets(character, root, true)
+    if #targets == 0 then return end
+    local seed = clickNet:FindFirstChild("seed")
+    if not seed then return end
+    if (not clickState.validation or not clickState.validation.Parent) and tick() - clickState.lastScan > 5 then
+        scanValidation()
+    end
+    local response = seed:InvokeServer()
+    -- InvokeServer cede a execucao: descarta alvos/equipamento antigos.
+    local c2, r2, t2 = attackContext()
+    if c2 ~= character or r2 ~= root or t2 ~= tool then return end
+    targets = collectTargets(character, root, true)
+    if #targets == 0 then return end
+    RegisterAttack:FireServer()
+    local head = targets[1][1]:FindFirstChild("Head")
+    if not head then return end
+    RegisterHit:FireServer(head, targets, {})
+    local validation = clickState.validation
+    if validation and validation.Parent and type(clickState.validationId) == "number"
+        and type(response) == "number" then
+        validation:FireServer(
+            string.gsub("RE/RegisterHit", ".", function(byte)
+                return string.char(bit32.bxor(
+                    string.byte(byte),
+                    math.floor(workspace:GetServerTimeNow() / 10 % 10) + 1
+                ))
+            end),
+            bit32.bxor(clickState.validationId + 909090, response * 2),
+            head,
+            targets
+        )
+    end
+end
+
+local function fastAttack()
+    local character, root = attackContext()
+    if not character then return end
+    local targets = collectTargets(character, root, false)
+    if #targets == 0 then return end
+    RegisterAttack:FireServer(ATTACK_RATE)
+    RegisterHit:FireServer(targets[1][2], targets)
+end
+
+local function npcAttack()
+    local character, root = attackContext()
+    if not character then return end
+    local targets = collectTargets(character, root, false, true)
+    local token = tostring(lp.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+    local registered = false
+    for _, target in ipairs(targets) do
+        local enemyRoot = target[1]:FindFirstChild("HumanoidRootPart")
+        if enemyRoot then
+            if not registered then
+                RegisterAttack:FireServer()
+                registered = true
+            end
+            RegisterHit:FireServer(enemyRoot, { { target[1], enemyRoot } }, nil, nil, token)
+        end
+    end
+end
+
+local function runClick(callback)
+    local ok, err = pcall(callback)
+    if not ok and (err ~= clickState.lastErr or os.clock() - clickState.lastWarn >= 15) then
+        clickState.lastErr, clickState.lastWarn = err, os.clock()
+        warn("[ObsFarm] click: " .. tostring(err))
+    end
+end
+
+local function startClicker()
+    if clickState.started then return true end
+    if not resolveClick() then return false end
+    clickState.started = true
+    scanValidation()
+    connect(RunService.Heartbeat, function()
+        if not alive or tick() >= clickState.activeUntil then return end
+        -- watchdog: se o InvokeServer do seed travar, libera depois de 5s
+        if clickState.busy and tick() - clickState.busySince > 5 then clickState.busy = false end
+        if not clickState.busy then
+            clickState.busy, clickState.busySince = true, tick()
+            task.spawn(function()
+                runClick(validatedAttack)
+                clickState.busy = false
+            end)
+        end
+    end)
+    task.spawn(function()
+        while alive do
+            task.wait(ATTACK_RATE)
+            if tick() < clickState.activeUntil then runClick(fastAttack) end
+        end
+    end)
+    task.spawn(function()
+        while alive do
+            task.wait()
+            if tick() < clickState.activeUntil then runClick(npcAttack) end
+        end
+    end)
+    return true
+end
+
+-- Mesma assinatura de antes (o 2o parametro e ignorado). So renova a janela de atividade;
+-- quem dispara os remotes sao as tres rotinas acima, nos ritmos do AutoClick.
+local function ClickM1(mob, _big)
+    local root = myRoot()
+    local mobRoot = mob and mob:FindFirstChild("HumanoidRootPart")
+    local mobHum = mob and mob:FindFirstChild("Humanoid")
+    if not (root and mobRoot and mobHum and mobHum.Health > 0
+        and (root.Position - mobRoot.Position).Magnitude < CLICK_RANGE) then
+        return
+    end
+    local character = lp.Character
+    local stun = character and character:FindFirstChild("Stun")
+    if stun and stun.Value ~= 0 then return end
+    clickState.activeUntil = tick() + CLICK_WINDOW
+    startClicker()
 end
 
 -- ===================== trocar de servidor =====================
@@ -1282,7 +1348,7 @@ end
 
 local function fight(mob, stopWhen)
     repeat
-        task.wait((tonumber(Settings.clickMs) or 200) / 1000)
+        task.wait(CLICK_STEP)
         sizepart(mob)
         equipSelected()
         ClickM1(mob)
@@ -1405,7 +1471,7 @@ local function doCitizenQuest()
             equipSelected()
             toTarget(boss.HumanoidRootPart.CFrame * sideOffset())
             ClickM1(boss, true)
-            task.wait((tonumber(Settings.clickMs) or 200) / 1000)
+            task.wait(CLICK_STEP)
         else
             setStatus("Citizen: esperando spawn Captain Elephant")
             task.wait(2)
@@ -1458,7 +1524,7 @@ local function doCitizenQuest()
         equipSelected()
         toTarget(mob.HumanoidRootPart.CFrame * sideOffset())
         ClickM1(mob)
-        task.wait((tonumber(Settings.clickMs) or 200) / 1000)
+        task.wait(CLICK_STEP)
     else
         task.wait(1.5)
     end
@@ -1896,7 +1962,7 @@ function flushClock(force)
         farmClock.startedAt = tick()
     end
     Settings.farmSeconds = math.floor(farmClock.accumulated + 0.5)
-    local due = force or ((tick() - (farmClock.lastSave or 0)) >= 45)
+    local due = force or ((tick() - (farmClock.lastSave or 0)) >= 30)
     if due then
         saveSettings()
         farmClock.lastSave = tick()
@@ -1925,9 +1991,8 @@ function v2QuestInProgress()
 end
 
 function shouldClockRun()
-    if Settings.farm == true then return true end
-    if Settings.v2 == true and v2QuestInProgress() then return true end
-    return false
+    -- conta so com Farm Observation e/ou Auto UP Observation V2 ligado (basta uma das duas)
+    return Settings.farm == true or Settings.v2 == true
 end
 
 function syncClock()
@@ -1944,6 +2009,21 @@ function syncClock()
     end
 end
 
+-- [ObsPatch v1] relogio: sincroniza a cada 0.25s, backup a cada 30s e antes de teleportar
+do
+    local acc = 0
+    connect(RunService.Heartbeat, function(dt)
+        acc += dt
+        if acc < 0.25 then return end
+        acc = 0
+        pcall(syncClock)
+        if farmClock.startedAt and (tick() - (farmClock.lastSave or 0)) >= 30 then
+            pcall(flushClock, true)
+        end
+    end)
+    connect(lp.OnTeleport, function() pcall(flushClock, true) end)
+end
+
 -- ===================== interface (Neko V2-2 animated) =====================
 local function buildNekoUI()
 local MASCOT_IMAGE = ""
@@ -1956,12 +2036,6 @@ local function _NekoOnOption(title, choice, selected)
         if choice == "Blox Fruit" then choice = "Melee" end
         Settings.weapon = choice
         saveSettings()
-    elseif title == "Delay do click" then
-        local n = tonumber((tostring(choice):match("%d+")))
-        if n then
-            Settings.clickMs = math.clamp(math.floor(n + 0.5), 200, 1000)
-            saveSettings()
-        end
     elseif title == "Velocidade do tween" then
         local n = tonumber((tostring(choice):match("%d+")))
         if n then Settings.speed = n; saveSettings() end
@@ -2029,11 +2103,89 @@ local function ease(obj,props,seconds,finish,style)
     end
     anim:Play()
 end
+-- [ObsPatch v1] motor de spring (portado do BountyWindUI). Mudar o alvo no meio do movimento
+-- preserva a velocidade, entao abrir e fechar rapido nao da tranco.
+local Springs={}
+local function packValue(v)
+    local kind=typeof(v)
+    if kind=="number" then return {v},kind
+    elseif kind=="UDim2" then return {v.X.Scale,v.X.Offset,v.Y.Scale,v.Y.Offset},kind
+    elseif kind=="Color3" then return {v.R,v.G,v.B},kind
+    elseif kind=="Vector2" then return {v.X,v.Y},kind end
+    return nil,kind
+end
+local function unpackValue(a,kind)
+    if kind=="number" then return a[1]
+    elseif kind=="UDim2" then return UDim2.new(a[1],a[2],a[3],a[4])
+    elseif kind=="Color3" then return Color3.new(math.clamp(a[1],0,1),math.clamp(a[2],0,1),math.clamp(a[3],0,1)) end
+    return Vector2.new(a[1],a[2])
+end
+local function spring(obj,props,freq,damp)
+    if REDUCE_MOTION then
+        for prop,goal in pairs(props) do obj[prop]=goal end
+        return
+    end
+    local states=Springs[obj]
+    for prop,goal in pairs(props) do
+        local g,kind=packValue(goal)
+        if g then
+            if not states then states={};Springs[obj]=states end
+            local st=states[prop]
+            if not st or st.kind~=kind then
+                local cur=packValue(obj[prop])
+                st={x=cur,v={},kind=kind}
+                for i=1,#g do st.v[i]=0 end
+                states[prop]=st
+            end
+            st.g,st.f,st.d=g,freq or 4,damp or 1
+        end
+    end
+end
+local function setNow(obj,props)
+    local states=Springs[obj]
+    for prop,value in pairs(props) do
+        if states then states[prop]=nil end
+        obj[prop]=value
+    end
+end
+local function stepSprings(dt)
+    if dt>.05 then dt=.05 end
+    for obj,states in pairs(Springs) do
+        for prop,st in pairs(states) do
+            local w=6.283185*st.f
+            local k,c=w*w,2*st.d*w
+            local n=math.max(1,math.ceil(dt*240),math.ceil(dt*w*2))
+            local h=dt/n
+            local x,v,g=st.x,st.v,st.g
+            local settled=true
+            for i=1,#g do
+                local xi,vi,gi=x[i],v[i],g[i]
+                for _=1,n do
+                    vi=vi+(-k*(xi-gi)-c*vi)*h
+                    xi=xi+vi*h
+                end
+                if math.abs(xi-gi)>1e-3 or math.abs(vi)>1e-2 then settled=false end
+                x[i],v[i]=xi,vi
+            end
+            local value
+            if settled then
+                value=unpackValue(g,st.kind)
+                states[prop]=nil
+            else
+                value=unpackValue(x,st.kind)
+            end
+            if prop=="Scale" and typeof(value)=="number" and value<0 then value=0 end
+            if not pcall(function() obj[prop]=value end) then states[prop]=nil end
+        end
+        if next(states)==nil then Springs[obj]=nil end
+    end
+end
 local function press(face,amount)
     if REDUCE_MOTION then return end
     local zoom=face:FindFirstChildOfClass("UIScale") or make(face,"UIScale",{Scale=1})
-    ease(zoom,{Scale=amount or .94},.065,function()
-        ease(zoom,{Scale=1},.19,nil,Enum.EasingStyle.Back)
+    spring(zoom,{Scale=amount or .94},6,1)
+    task.delay(.07,function()
+        if zoom.Parent then spring(zoom,{Scale=1},4,.45) end
     end)
 end
 local function round(obj,r)
@@ -2159,6 +2311,7 @@ do
     end
 end
 local external={}
+local openBtn,openScale,openGui,gradStroke
 local sprite
 local function listen(signal,fn) table.insert(external,signal:Connect(fn)) end
 local function cleanup()
@@ -2172,6 +2325,8 @@ local function cleanup()
     table.clear(external)
     if sprite then pcall(function() sprite:Destroy() end); sprite = nil end
     if gui then pcall(function() gui:Destroy() end) end
+    if openGui then pcall(function() openGui:Destroy() end) end
+    table.clear(Springs)
     env.ObsFarm = nil
 end
 env.ObsFarm = { Cleanup = cleanup }
@@ -2191,7 +2346,14 @@ local root=box(area,0,0,560,560,nil)
 local scale=make(root,"UIScale",{Scale=1})
 local minimized,dragging,menu=false,nil,nil
 local hidden,closing,folding=false,false,false
-local stage=box(root,0,0,560,560,nil)
+-- [ObsPatch v1] scaler (anda ate o botao) > shell (escala) > stage
+local scaler=make(root,"Frame",{Name="Scaler",AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
+    Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0})
+local shell=make(scaler,"Frame",{Name="Shell",AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
+    Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0})
+local animScale=make(shell,"UIScale",{Name="AnimScale",Scale=0})
+local stage=box(shell,0,0,560,560,nil)
+local animToken=0
 local transition
 local fadeEpoch,foldEpoch=0,0
 local function dismiss()
@@ -2314,48 +2476,66 @@ end
 -- minimize (+/-) removed: open button handles hide/show
 local mini, miniFace, plus = nil, nil, nil
 local close,closeFace=windowAction(514,"Close")
--- A temporary CanvasGroup fades the whole window. Remove it at rest so the
--- controls render directly and the group doesn't retain a render texture.
+-- [ObsPatch v1] abrir/fechar com spring: a janela nasce do botao flutuante e volta pra dentro dele.
+local trackBubble=false
+local function bubbleOffset()
+    if not (openBtn and openBtn.Parent and openBtn.Visible) then return nil end
+    local size,rootSize=openBtn.AbsoluteSize,root.AbsoluteSize
+    if size.X<=0 or rootSize.X<=0 then return nil end
+    local s=math.max(scale.Scale,.01)
+    local at,rootAt=openBtn.AbsolutePosition,root.AbsolutePosition
+    return (at.X+size.X/2-(rootAt.X+rootSize.X/2))/s,(at.Y+size.Y/2-(rootAt.Y+rootSize.Y/2))/s
+end
 local function reveal(show,final)
     if closing then return end
     closing=final==true
     hidden=not show
     dragging=nil
     dismiss()
-    fadeEpoch+=1
-    local epoch=fadeEpoch
-    if not transition then
-        local pivot=minimized and 55 or 280
-        local canvas=make(root,"CanvasGroup",{Name="WindowFade",BackgroundTransparency=1,
-            Size=px(624,640),Position=px(280,pivot),AnchorPoint=Vector2.new(.5,(pivot+40)/640),
-            GroupTransparency=show and 1 or 0})
-        local zoom=make(canvas,"UIScale",{Scale=show and .935 or 1})
-        transition={canvas=canvas,zoom=zoom}
-        stage.Position=px(32,40)
-        stage.Parent=canvas
+    animToken+=1
+    local mine=animToken
+    if show then
+        trackBubble=false
+        if not root.Visible then
+            local dx,dy=bubbleOffset()
+            if dx then setNow(scaler,{Position=UDim2.new(.5,dx,.5,dy)}) end
+        end
+        root.Visible=true
+        spring(animScale,{Scale=1},3,.7)
+        spring(scaler,{Position=UDim2.new(.5,0,.5,0)},3,.85)
+        if openBtn then openBtn.Visible=false end
+        return
     end
-    gui.Enabled=true
-    local duration=show and .23 or .16
-    ease(transition.zoom,{Scale=show and 1 or .93},duration,nil,Enum.EasingStyle.Cubic)
-    if not show then
-        -- hide open-button target: disable as soon as fade ends (or sooner)
-        task.delay(duration * 0.85, function()
-            if epoch == fadeEpoch and hidden and gui and gui.Parent then
-                gui.Enabled = false
-            end
-        end)
+    if not final and openBtn then
+        openBtn.Visible=true
+        setNow(openScale,{Scale=.5})
+        spring(openScale,{Scale=1},3.4,.55)
+        trackBubble=true
+        local dx,dy=bubbleOffset()
+        if dx then spring(scaler,{Position=UDim2.new(.5,dx,.5,dy)},4.2,1) end
+    else
+        trackBubble=false
     end
-    ease(transition.canvas,{GroupTransparency=show and 0 or 1},duration,function()
-        if epoch~=fadeEpoch or not gui.Parent then return end
-        if closing then gui:Destroy();return end
-        if hidden then gui.Enabled=false end
-        if show then gui.Enabled=true end
-        stage.Position=px(0,0)
-        stage.Parent=root
-        transition.canvas:Destroy()
-        transition=nil
+    spring(animScale,{Scale=0},4.2,1)
+    task.delay(.3,function()
+        if mine~=animToken or not hidden then return end
+        trackBubble=false
+        if final then
+            if gui and gui.Parent then gui:Destroy() end
+            if openGui then pcall(function() openGui:Destroy() end) end
+        else
+            root.Visible=false
+        end
     end)
 end
+-- Enquanto fecha, o alvo acompanha o botao (o layout dele pode atrasar um frame).
+listen(RunService.RenderStepped,function(dt)
+    if trackBubble then
+        local dx,dy=bubbleOffset()
+        if dx then spring(scaler,{Position=UDim2.new(.5,dx,.5,dy)},4.2,1) end
+    end
+    stepSprings(dt)
+end)
 close.Activated:Connect(function()
     if hidden or closing then return end
     press(closeFace,.87)
@@ -2409,27 +2589,29 @@ local function card(name,kind,x,y,w,h)
     for i=0,1 do line(band,w-32+i*10,27,w-22+i*10,14,5,rgb(121,91,142)) end
     return f
 end
-local cfg=card("CONFIGURAÇÕES","gear",12,112,247,280)
-local obs=card("OBSERVAÇÃO","eye",12,404,247,100)
+local cfg=card("CONFIGURAÇÕES","gear",12,112,247,264)
+local obs=card("OBSERVAÇÃO","eye",12,390,247,100)
 local auto=card("AUTOMÁTICO","bolt",271,112,277,168)
 local farm=card("FARM OBSERVATION","target",271,292,277,156)
+-- [ObsPatch v1] 3 seletores (sem "Delay do click"), no espacamento do layout original
+local OPT_H=33
 local function options(title,values,selected,index)
-    local base=44+(index-1)*56
+    local base=61+(index-1)*70
     txt(cfg,title,14,base,217,16,12,soft)
-    local y=base+18
-    shadow(cfg,12,y,223,28,8,1)
-    local surface=box(cfg,12,y,223,28,white,7,3)
+    local y=base+21
+    shadow(cfg,12,y,223,OPT_H,8,1)
+    local surface=box(cfg,12,y,223,OPT_H,white,7,3)
     surface.AnchorPoint=Vector2.new(.5,.5)
-    surface.Position=px(123.5,y+14)
+    surface.Position=px(123.5,y+OPT_H/2)
     grad(surface,rgb(42,35,50),rgb(30,26,38),80)
     local rim=edge(surface,rgb(216,172,236),1)
-    local value=txt(surface,values[selected],12,0,184,28,13,bright,Enum.Font.GothamMedium)
-    local caret=box(surface,196,6,16,16,nil,nil,4)
+    local value=txt(surface,values[selected],12,0,184,OPT_H,13,bright,Enum.Font.GothamMedium)
+    local caret=box(surface,196,(OPT_H-16)/2,16,16,nil,nil,4)
     path(caret,{3,5,8,10,13,5},2.1,bright)
-    local btn=hit(surface,title,0,0,223,28)
+    local btn=hit(surface,title,0,0,223,OPT_H)
     -- Keep one popup per selector so a reversal starts at the current height.
     local full=8+#values*30
-    local clip=box(body,21,112+y+30,229,0,nil,nil,30)
+    local clip=box(body,21,112+y+OPT_H+2,229,0,nil,nil,30)
     clip.Name="Menu_"..title
     clip.ClipsDescendants=true
     clip.Visible=false
@@ -2502,27 +2684,18 @@ local function options(title,values,selected,index)
 end
 do
     local weapons = {"Melee", "Sword"}
-    local delays = {"200 ms", "300 ms", "400 ms", "500 ms", "800 ms", "1000 ms"}
     local speeds = {"200 studs/s","250 studs/s","300 studs/s","350 studs/s"}
     local teams = {"Piratas","Marines"}
     if Settings.weapon == "Blox Fruit" then Settings.weapon = "Melee" end
     local wi = table.find(weapons, Settings.weapon) or 1
-    local di = 1
-    local wantMs = tonumber(Settings.clickMs) or 200
-    for i, label in ipairs(delays) do
-        local n = tonumber(label:match("%d+"))
-        if n and n == wantMs then di = i break end
-        if n and n < wantMs then di = i end
-    end
     local si = 2
     for i,s in ipairs({200,250,300,350}) do
         if Settings.speed == s then si = i break end
     end
     local ti = (Settings.team == "Pirate" or Settings.team == "Piratas") and 1 or 2
     options("Arma", weapons, wi, 1)
-    options("Delay do click", delays, di, 2)
-    options("Velocidade do tween", speeds, si, 3)
-    options("Time", teams, ti, 4)
+    options("Velocidade do tween", speeds, si, 2)
+    options("Time", teams, ti, 3)
 end
 local function toggle(p,title,y,h,enabled,last)
     local row=hit(p,title,10,y,257,h,5)
@@ -2570,7 +2743,7 @@ toggle(farm,"Auto UP Observation V2",38,38,Settings.v2 == true)
 toggle(farm,"Farm Observation",76,38,Settings.farm == true)
 toggle(farm,"Hop Server",114,38,Settings.hop == true,true)
 txt(obs,"tempo",14,40,70,18,12,soft,Enum.Font.GothamMedium)
-timeLabel = txt(obs,formatClock(clockNow()),90,38,140,22,16,gold,Enum.Font.GothamBlack)
+timeLabel = txt(obs,formatClock(clockNow()),90,38,140,22,16,rose,Enum.Font.GothamBlack)
 timeLabel.TextXAlignment = Enum.TextXAlignment.Right
 local track=box(obs,13,66,221,10,white,5,2)
 grad(track,rgb(38,32,48),rgb(61,51,71))
@@ -2998,20 +3171,24 @@ end
 
 
 -- Floating top button (bounty-style, pink theme)
+-- [ObsPatch v1] pop ao aparecer, arrasto com spring, destruido no Cleanup.
 do
-    local openGui = Instance.new("ScreenGui")
+    for _, container in ipairs({ gui.Parent, lp:FindFirstChildOfClass("PlayerGui"), game:GetService("CoreGui") }) do
+        pcall(function()
+            local old = container and container:FindFirstChild("ObsFarm_OpenButton")
+            if old then old:Destroy() end
+        end)
+    end
+    openGui = Instance.new("ScreenGui")
     openGui.Name = "ObsFarm_OpenButton"
     openGui.ResetOnSpawn = false
     openGui.IgnoreGuiInset = true
     openGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     openGui.DisplayOrder = 10005
-    local pg = (playerGui and playerGui.Parent) and playerGui or (lp and (lp:FindFirstChildOfClass("PlayerGui") or lp:FindFirstChild("PlayerGui")))
-    if not pg then
-        pcall(function() pg = lp:WaitForChild("PlayerGui", 5) end)
-    end
-    openGui.Parent = pg or game:GetService("CoreGui")
+    openGui.Parent = gui.Parent
+    pcall(function() if syn and syn.protect_gui then syn.protect_gui(openGui) end end)
 
-    local openBtn = Instance.new("TextButton")
+    openBtn = Instance.new("TextButton")
     openBtn.Name = "OpenButton"
     openBtn.AutoButtonColor = false
     openBtn.Text = ""
@@ -3043,7 +3220,7 @@ do
     stroke.Color = Color3.new(1, 1, 1)
     stroke.Parent = openBtn
 
-    local gradStroke = Instance.new("UIGradient")
+    gradStroke = Instance.new("UIGradient")
     gradStroke.Color = ColorSequence.new({
         ColorSequenceKeypoint.new(0, rgb(246, 164, 221)),
         ColorSequenceKeypoint.new(0.45, rgb(203, 143, 244)),
@@ -3084,106 +3261,74 @@ do
     label.ZIndex = 101
     label.Parent = openBtn
 
-    local scale = Instance.new("UIScale")
-    scale.Scale = 1
-    scale.Parent = openBtn
+    openScale = Instance.new("UIScale")
+    openScale.Scale = 1
+    openScale.Parent = openBtn
 
-    local drag = { active = false, moved = false, start = nil, origin = nil }
+    local drag = { active = false, moved = false, start = nil, origin = nil, goal = nil }
     openBtn.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            drag.active = true
-            drag.moved = false
+            drag.active, drag.moved, drag.goal = true, false, nil
             drag.start = input.Position
             drag.origin = openBtn.AbsolutePosition
-            ease(scale, { Scale = 0.94 }, 0.12)
+            spring(openScale, { Scale = 0.94 }, 6, 1)
         end
     end)
     listen(UIS.InputChanged, function(input)
         if not drag.active then return end
         if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
         local delta = input.Position - drag.start
-        if delta.Magnitude > 4 then drag.moved = true end
-        if drag.moved then
+        if not drag.moved and delta.Magnitude > 4 then
+            drag.moved = true
+            -- troca o ancoramento sem saltar: fixa a posicao atual em pixels antes do spring
+            local at = openBtn.AbsolutePosition
+            setNow(openBtn, { Position = UDim2.fromOffset(at.X, at.Y) })
             openBtn.AnchorPoint = Vector2.new(0, 0)
-            local cam = workspace.CurrentCamera
-            local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
+        end
+        if drag.moved then
+            local vp = openGui.AbsoluteSize
+            if vp.X <= 0 then
+                local cam = workspace.CurrentCamera
+                vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
+            end
             local nx = math.clamp(drag.origin.X + delta.X, 0, math.max(0, vp.X - openBtn.AbsoluteSize.X))
             local ny = math.clamp(drag.origin.Y + delta.Y, 0, math.max(0, vp.Y - openBtn.AbsoluteSize.Y))
-            openBtn.Position = UDim2.fromOffset(nx, ny)
+            drag.goal = Vector2.new(nx, ny)
+            spring(openBtn, { Position = UDim2.fromOffset(nx, ny) }, 9, 1)
         end
     end)
     listen(UIS.InputEnded, function(input)
         if not drag.active then return end
         if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
         drag.active = false
-        ease(scale, { Scale = 1 }, 0.14)
+        spring(openScale, { Scale = 1 }, 4, 0.45)
         if drag.moved then
-            Settings.openBtnX = openBtn.AbsolutePosition.X
-            Settings.openBtnY = openBtn.AbsolutePosition.Y
-            saveSettings()
-        else
-            -- full hide / show only
-            if hidden then
-                reveal(true)
-            else
-                if minimized then
-                    minimized = false
-                end
-                reveal(false)
+            if drag.goal then
+                Settings.openBtnX = drag.goal.X
+                Settings.openBtnY = drag.goal.Y
+                saveSettings()
             end
+        else
+            reveal(true)
         end
     end)
 
     -- RGB stroke spin (pink palette)
-    table.insert(external, RunService.RenderStepped:Connect(function(dt)
+    listen(RunService.RenderStepped, function(dt)
         if openBtn.Visible then
             gradStroke.Rotation = (gradStroke.Rotation + dt * 90) % 360
         end
-        -- clock tick
-        if type(syncClock) == "function" then
-            pcall(syncClock)
-            if farmClock.startedAt and (tick() - (farmClock.lastSave or 0)) >= 45 then
-                pcall(flushClock, false)
-            end
-        end
-    end))
-
-    local function refreshOpenBtn()
-        openBtn.Visible = hidden == true
-    end
-    -- expose for reveal/toggle
-    getgenv().__ObsFarmOpenBtn = openBtn
-    getgenv().__ObsFarmRefreshOpen = refreshOpenBtn
-
-    -- After reveal hooks: patch by wrapping later
-    task.defer(function()
-        if Settings.startMinimized then
-            pcall(function()
-                reveal(false)
-            end)
-        end
-        refreshOpenBtn()
     end)
-
-    table.insert(external, openGui.Destroying:Connect(function() end))
-    local oldCleanupOpen = cleanup
 end
 
-
-reveal(true)
--- keep open button in sync with window state
-task.spawn(function()
-    while alive and gui and gui.Parent do
-        local btn = getgenv().__ObsFarmOpenBtn
-        if btn and btn.Parent then
-            btn.Visible = hidden == true
-        end
-        task.wait(0.25)
-    end
-end)
-
-
-
+-- estado inicial: abre com a animacao, ou ja comeca minimizado (so o botao)
+if Settings.startMinimized then
+    hidden = true
+    root.Visible = false
+    openBtn.Visible = true
+else
+    reveal(true)
+end
 end
 do
     local okUI, errUI = pcall(buildNekoUI)
