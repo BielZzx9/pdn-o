@@ -1697,40 +1697,14 @@ local function ObservationV2()
     local ken = pollKenStatus(true) or 0
     updateKenLabel()
 
-    -- ABAIXO de 5k: só treina desvios. NUNCA citizen / fruta / Hungry Man
+    -- sem 5k: BLOCK total — não anda, não luta, não quest
     if ken < 5000 then
-        if getCurrentSea() ~= "Sea3" then
-            setStatus(string.format("V2: precisa 5k (%d/5000) — Sea 3", ken))
-            if not goSea("Sea3") then
-                task.wait(3)
-            end
-            return
+        if type(mover) == "table" then
+            mover.goal = nil
+            mover.active = false
         end
-        local spot = KEN_SPOTS.Sea3
-        local mob = DetectMob(spot.Mob)
-        if not mob then
-            toTarget(CFrame.new(spot.Position + Vector3.new(0, 40, 0)))
-            task.wait(1)
-            mob = DetectMob(spot.Mob)
-        end
-        if mob and IsMobAlive(mob) then
-            if not blurOn() then
-                setStatus(string.format("V2: ligando obs (%d/5000)", ken))
-                pressKey("E")
-                task.wait(0.2)
-                toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 50))
-                task.wait(2)
-            else
-                setStatus(string.format("V2: farmando desvios (%d/5000)", ken))
-                if type(equipSelected) == "function" then equipSelected() end
-                toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3))
-                if type(ClickM1) == "function" then ClickM1(mob) end
-                task.wait(0.1)
-            end
-        else
-            setStatus(string.format("V2: aguardando mob (%d/5000)", ken))
-            task.wait(1.5)
-        end
+        setStatus(string.format("V2 bloqueado: precisa 5k desvios (%d/5000)", ken))
+        task.wait(2)
         return
     end
 
@@ -1852,6 +1826,18 @@ local function setFarm(key, on)
         Settings.v2 = false
         saveSettings()
         return
+    end
+    if key == "v2" and on then
+        local kenOn = 0
+        if type(pollKenStatus) == "function" then
+            kenOn = pollKenStatus(true) or 0
+        else
+            kenOn = kenState.value or 0
+        end
+        if kenOn < 5000 then
+            -- toggle fica ON mas não age até 5k
+            setStatus(string.format("V2 bloqueado: precisa 5k (%d/5000)", kenOn))
+        end
     end
     Settings[key] = on
     saveSettings()
