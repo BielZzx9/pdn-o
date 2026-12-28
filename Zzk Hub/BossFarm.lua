@@ -146,33 +146,54 @@ local function ensureBuso()
     pcall(function() invokeCommF("Buso") end)
 end
 
-local function equipWeapon()
-    local char = lp.Character
-    if not char or char:FindFirstChildOfClass("Tool") then return end
-    local bp = lp:FindFirstChild("Backpack")
-    if not bp then return end
-    local want = Settings.weapon
-    local function isMelee(n)
-        n = n:lower()
-        return n:find("combat") or n:find("black leg") or n:find("electro")
-            or n:find("fishman") or n:find("dragon") or n:find("superhuman")
-            or n:find("death step") or n:find("sharkman") or n:find("godhuman")
-            or n:find("sanguine") or n:find("electric claw") or n:find("dragon talon")
-    end
-    for _, t in ipairs(bp:GetChildren()) do
-        if t:IsA("Tool") then
-            local n = t.Name
-            if want == "Melee" and isMelee(n) then
-                char.Humanoid:EquipTool(t) return
-            elseif want == "Sword" and not n:lower():find("fruit") and not isMelee(n) then
-                char.Humanoid:EquipTool(t) return
-            elseif want == "Fruit" and (n:lower():find("fruit") or t:GetAttribute("WeaponType") == "Blox Fruit") then
-                char.Humanoid:EquipTool(t) return
+-- ToolTip-based equip (same contract as ObsFarm / BF)
+local function findWeaponByTip(tip, wantTool)
+    local function search(container)
+        if not container then return nil end
+        for _, t in ipairs(container:GetChildren()) do
+            if t:IsA("Tool") and t.ToolTip == tip then
+                return wantTool and t or t.Name
             end
         end
     end
-    local first = bp:FindFirstChildOfClass("Tool")
-    if first then char.Humanoid:EquipTool(first) end
+    return search(lp:FindFirstChild("Backpack"))
+        or search(lp.Character)
+end
+
+local function equipWeapon()
+    local char = lp.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not char or not hum or hum.Sit then return end
+    local tip = Settings.weapon or "Melee"
+    if tip == "Fruit" then tip = "Blox Fruit" end
+    -- already correct tool in hand?
+    local held = char:FindFirstChildOfClass("Tool")
+    if held and (held.ToolTip == tip or held.ToolTip == Settings.weapon) then
+        return
+    end
+    local tool = findWeaponByTip(tip, true)
+        or findWeaponByTip(Settings.weapon, true)
+    if tool and tool.Parent == lp.Backpack then
+        pcall(function() hum:EquipTool(tool) end)
+        return
+    end
+    -- fallback: name heuristics if ToolTip missing on some skins
+    local bp = lp:FindFirstChild("Backpack")
+    if not bp then return end
+    local want = (Settings.weapon or "Melee"):lower()
+    for _, t in ipairs(bp:GetChildren()) do
+        if t:IsA("Tool") then
+            local n = t.Name:lower()
+            local tt = tostring(t.ToolTip or ""):lower()
+            if want == "melee" and (tt == "melee" or n:find("combat") or n:find("godhuman") or n:find("sanguine") or n:find("electric claw") or n:find("dragon talon") or n:find("death step") or n:find("sharkman") or n:find("superhuman") or n:find("black leg") or n:find("fishman") or n:find("electro")) then
+                pcall(function() hum:EquipTool(t) end) return
+            elseif want == "sword" and (tt == "sword" or (tt ~= "melee" and tt ~= "blox fruit" and tt ~= "gun" and not n:find("fruit"))) then
+                pcall(function() hum:EquipTool(t) end) return
+            elseif want == "fruit" and (tt == "blox fruit" or n:find("fruit")) then
+                pcall(function() hum:EquipTool(t) end) return
+            end
+        end
+    end
 end
 
 local function getHRP()
@@ -181,93 +202,197 @@ local function getHRP()
 end
 
 -- ─────────────────────────────────────────────
--- Movement
+-- Movement — continuous goal (ObsFarm-style CFrame steps)
+-- Farm loop only updates goal; Heartbeat walks every frame
 -- ─────────────────────────────────────────────
-local floatBV, noclipConn, moving
+local Collection = game:GetService("CollectionService")
+local mover = { goal = nil, active = false, tagUntil = 0 }
+local floatBV
+
+local function tagTeleporting()
+    mover.tagUntil = tick() + 1.2
+    pcall(function()
+        if not Collection:HasTag(lp, "Teleporting") then
+            Collection:AddTag(lp, "Teleporting")
+        end
+    end)
+end
 
 local function stopMover()
-    moving = false
+    mover.goal = nil
+    mover.active = false
     if floatBV then pcall(function() floatBV:Destroy() end) floatBV = nil end
-    if noclipConn then noclipConn:Disconnect() noclipConn = nil end
-end
-
-local function startNoclip()
-    if noclipConn then return end
-    noclipConn = RunService.Stepped:Connect(function()
-        local char = lp.Character
-        if not char then return end
-        for _, p in ipairs(char:GetDescendants()) do
-            if p:IsA("BasePart") then p.CanCollide = false end
+    local c = lp.Character
+    if c then
+        for _, p in ipairs(c:GetDescendants()) do
+            if p:IsA("BasePart") then p.CanCollide = true end
+        end
+        local hum = c:FindFirstChildOfClass("Humanoid")
+        if hum then hum.PlatformStand = false end
+    end
+    pcall(function()
+        if Collection:HasTag(lp, "Teleporting") then
+            Collection:RemoveTag(lp, "Teleporting")
         end
     end)
 end
 
-local function toTarget(cf)
-    local hrp = getHRP()
-    if not hrp then return end
-    stopMover()
-    moving = true
-    startNoclip()
+local function addFloat(root)
+    if floatBV and floatBV.Parent == root then return end
+    if floatBV then pcall(function() floatBV:Destroy() end) end
     floatBV = Instance.new("BodyVelocity")
     floatBV.Name = "ZzkFloat"
-    floatBV.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+    floatBV.MaxForce = Vector3.new(0, 1e5, 0)
     floatBV.Velocity = Vector3.zero
-    floatBV.Parent = hrp
-    local speed = math.clamp(tonumber(Settings.speed) or 320, 80, 650)
-    local conn
-    conn = RunService.Heartbeat:Connect(function()
-        if not moving or not hrp.Parent then
-            if conn then conn:Disconnect() end
-            stopMover()
-            return
-        end
-        local pos = hrp.Position
-        local target = cf.Position
-        local dist = (target - pos).Magnitude
-        if dist < 5 then
-            hrp.CFrame = cf
-            floatBV.Velocity = Vector3.zero
-            if conn then conn:Disconnect() end
-            stopMover()
-            return
-        end
-        local dir = (target - pos).Unit
-        floatBV.Velocity = dir * speed
-        hrp.CFrame = CFrame.new(pos, pos + dir)
-    end)
+    floatBV.Parent = root
 end
 
-local lastAttack = 0
-local function AttackAOE(range)
-    range = range or 70
-    local now = tick()
-    if now - lastAttack < 0.11 then return end
-    lastAttack = now
-    local hrp = getHRP()
-    local char = lp.Character
-    if not hrp or not char then return end
+local function toTarget(cf, close)
+    if typeof(cf) ~= "CFrame" then return end
+    local root = getHRP()
+    local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+    if not root or not hum then return end
+    mover.active = true
+    if hum.Sit then
+        hum.Sit = false
+        hum.Jump = true
+        task.wait(0.05)
+    end
+    addFloat(root)
+    local dist = (cf.Position - root.Position).Magnitude
+    if dist < (close and 8 or 120) then
+        tagTeleporting()
+        root.CFrame = cf
+        root.AssemblyLinearVelocity = Vector3.zero
+        mover.goal = nil
+        return
+    end
+    mover.goal = cf
+end
+
+RunService.Heartbeat:Connect(function(dt)
+    local goal = mover.goal
+    if not goal then return end
+    local root = getHRP()
+    local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+    if not root or not hum or hum.Health <= 0 or root.Anchored then
+        mover.goal = nil
+        return
+    end
+    tagTeleporting()
+    addFloat(root)
+    local delta = goal.Position - root.Position
+    local dist = delta.Magnitude
+    local speed = math.clamp(tonumber(Settings.speed) or 320, 80, 650)
+    if dist < 8 then
+        root.CFrame = goal
+        mover.goal = nil
+    elseif dist < 150 then
+        root.CFrame = goal
+        mover.goal = nil
+    else
+        local step = math.min(speed * dt, 40)
+        root.CFrame = CFrame.new(root.Position + delta.Unit * step)
+    end
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+end)
+
+RunService.Stepped:Connect(function()
+    if not mover.active and not mover.goal then return end
+    local c = lp.Character
+    if not c then return end
+    for _, p in ipairs(c:GetDescendants()) do
+        if p:IsA("BasePart") then p.CanCollide = false end
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    if Collection:HasTag(lp, "Teleporting") and tick() >= mover.tagUntil then
+        pcall(function() Collection:RemoveTag(lp, "Teleporting") end)
+    end
+end)
+
+-- ─────────────────────────────────────────────
+-- Combat — RE/RegisterAttack + RE/RegisterHit (ObsFarm / AutoClick)
+-- ─────────────────────────────────────────────
+local RegisterAttack, RegisterHit
+local clickActiveUntil = 0
+local CLICK_RANGE = 70
+
+local function resolveClickRemotes()
+    if RegisterAttack and RegisterAttack.Parent and RegisterHit and RegisterHit.Parent then
+        return true
+    end
+    local modules = RS:FindFirstChild("Modules")
+    local net = modules and modules:FindFirstChild("Net")
+    if not net then return false end
+    RegisterAttack = net:FindFirstChild("RE/RegisterAttack") or net:FindFirstChild("RegisterAttack")
+    RegisterHit = net:FindFirstChild("RE/RegisterHit") or net:FindFirstChild("RegisterHit")
+    return RegisterAttack ~= nil and RegisterHit ~= nil
+end
+
+local function collectHitTargets(range)
+    local root = getHRP()
     local enemies = workspace:FindFirstChild("Enemies")
-    if not enemies then return end
-    local targets = {}
+    if not root or not enemies then return nil, {} end
+    local targets, primary = {}, nil
     for _, mob in ipairs(enemies:GetChildren()) do
         local mhrp = mob:FindFirstChild("HumanoidRootPart")
-        local hum  = mob:FindFirstChildOfClass("Humanoid")
-        if mhrp and hum and hum.Health > 0 and (mhrp.Position - hrp.Position).Magnitude <= range then
-            table.insert(targets, mhrp)
+        local hum = mob:FindFirstChildOfClass("Humanoid")
+        if mhrp and hum and hum.Health > 0 then
+            local d = (mhrp.Position - root.Position).Magnitude
+            if d <= range then
+                table.insert(targets, { mob, mhrp })
+                if not primary or d < (primary[2].Position - root.Position).Magnitude then
+                    primary = { mob, mhrp }
+                end
+            end
         end
     end
-    if #targets == 0 then return end
-    pcall(function()
-        local ra = getNetRemote("RegisterAttack")
-        local rh = getNetRemote("RegisterHit")
-        if ra then ra:FireServer() end
-        if rh then
-            for _, th in ipairs(targets) do rh:FireServer(th, {}) end
-        end
-    end)
-    local tool = char:FindFirstChildOfClass("Tool")
-    if tool then pcall(function() tool:Activate() end) end
+    return primary, targets
 end
+
+local function fireHits()
+    if not resolveClickRemotes() then return end
+    local char = lp.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if not tool then return end
+    local tip = tostring(tool.ToolTip or "")
+    if tip == "Gun" then return end
+    local primary, targets = collectHitTargets(CLICK_RANGE)
+    if not primary or #targets == 0 then return end
+    pcall(function()
+        RegisterAttack:FireServer(0.5)
+    end)
+    pcall(function()
+        -- format used by BF / AutoClick: first root + list of {model, root}
+        local packed = {}
+        for _, t in ipairs(targets) do
+            table.insert(packed, { t[1], t[2] })
+        end
+        RegisterHit:FireServer(primary[2], packed)
+    end)
+    pcall(function()
+        RegisterAttack:FireServer()
+        RegisterHit:FireServer(primary[2], { { primary[1], primary[2] } })
+    end)
+    pcall(function() tool:Activate() end)
+end
+
+local function AttackAOE(range)
+    clickActiveUntil = tick() + 0.4
+    fireHits()
+end
+
+task.spawn(function()
+    while alive ~= false do
+        task.wait(0.1)
+        if tick() < clickActiveUntil then
+            fireHits()
+        end
+    end
+end)
 
 -- ─────────────────────────────────────────────
 -- Boss detection — NightHub / BF style
@@ -391,6 +516,7 @@ local function serverHasRoom(info)
 end
 
 local function collectFromBrowser(visited, limit)
+    -- optional; some BF builds hang on InvokeServer("list") — keep pages short
     limit = limit or 50
     local browser = RS:FindFirstChild("__ServerBrowser")
         or (RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("__ServerBrowser"))
@@ -402,7 +528,6 @@ local function collectFromBrowser(visited, limit)
         for jobId, info in pairs(list) do
             n += 1
             if not serverHasRoom(info) then
-                -- skip full
             elseif type(jobId) == "number" and type(info) == "table" and info.id then
                 pushCandidate(candidates, seen, info.id, visited)
             elseif type(info) == "table" and (info.id or info.jobId or info.JobId) then
@@ -416,20 +541,18 @@ local function collectFromBrowser(visited, limit)
         end
         return n
     end
-    -- full list call (post-update shape)
-    for _, key in ipairs({ "list", "Get", "get", 1 }) do
-        local ok, list = pcall(function() return browser:InvokeServer(key) end)
-        if ok and type(list) == "table" then
-            ingest(list)
-            if #candidates > 0 then return candidates end
-        end
-    end
-    for page = 1, 30 do
-        local ok, list = pcall(function() return browser:InvokeServer(page) end)
-        if not ok or type(list) ~= "table" then break end
+    for page = 1, 8 do
+        local done, list = false, nil
+        task.spawn(function()
+            local ok, res = pcall(function() return browser:InvokeServer(page) end)
+            if ok then list = res end
+            done = true
+        end)
+        local t0 = tick()
+        while not done and tick() - t0 < 1.2 do task.wait(0.05) end
+        if not done or type(list) ~= "table" then break end
         local pageCount = ingest(list)
         if #candidates >= limit or pageCount == 0 then break end
-        task.wait(0.05)
     end
     return candidates
 end
@@ -473,11 +596,12 @@ local function pickServer(visited)
     for id, untilT in pairs(hopBlacklist) do
         if type(untilT) == "number" and untilT <= tick() then hopBlacklist[id] = nil end
     end
-    local candidates = collectFromBrowser(visited, 50)
-    if #candidates == 0 then candidates = collectFromPublicApi(visited, 50) end
+    -- Public API first (HttpGet works on Lynx; ServerBrowser often returns nil/hangs)
+    local candidates = collectFromPublicApi(visited, 50)
+    if #candidates == 0 then candidates = collectFromBrowser(visited, 30) end
     if #candidates == 0 then
-        candidates = collectFromBrowser({}, 50)
-        if #candidates == 0 then candidates = collectFromPublicApi({}, 50) end
+        candidates = collectFromPublicApi({}, 50)
+        if #candidates == 0 then candidates = collectFromBrowser({}, 30) end
     end
     if #candidates == 0 then return nil end
     return candidates[math.random(1, #candidates)]
@@ -502,25 +626,29 @@ pcall(function()
 end)
 
 local function HopServer(delaySec)
+    -- only hop while Auto Kill Boss is enabled
     if hopping then return end
-    if not Settings.hop then return end
+    if not Settings.hop or not Settings.autoKill then return end
     hopping = true
-    local retry = delaySec or 2
+    local retry = delaySec or 1.5
     task.spawn(function()
         notify("Hop", "Procurando servidor...")
+        statusText = "Hop..."
         local startJob = tostring(game.JobId)
         local visited = loadVisited()
-        for tries = 1, 12 do
-            if not alive or not Settings.hop then break end
+        local browser = RS:FindFirstChild("__ServerBrowser")
+            or (RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("__ServerBrowser"))
+
+        for tries = 1, 15 do
+            if not alive or not Settings.hop or not Settings.autoKill then break end
             local target = pickServer(visited)
             if not target then
                 if tries % 3 == 0 then
                     saveVisited({})
                     visited = {}
+                    notify("Hop", "Limpando lista...")
                 end
-                -- last resort: rejoin same / random teleport
-                pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
-                task.wait(retry + 1)
+                task.wait(retry)
                 continue
             end
             if hopBlacklist[target] and hopBlacklist[target] > tick() then
@@ -531,39 +659,43 @@ local function HopServer(delaySec)
             visited[target] = true
             saveVisited(visited)
             lastHop.target, lastHop.at = target, tick()
-            statusText = "Hop..."
-            local browser = RS:FindFirstChild("__ServerBrowser")
-                or (RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("__ServerBrowser"))
-            local ok = pcall(function()
-                if browser then
-                    pcall(function() browser:InvokeServer("teleport", target) end)
-                    pcall(function() browser:InvokeServer("join", target) end)
-                    task.wait(1)
-                end
-                if tostring(game.JobId) == startJob then
-                    TeleportService:TeleportToPlaceInstance(game.PlaceId, target, lp)
-                end
-            end)
-            if not ok then
-                hopBlacklist[target] = tick() + 600
-                task.wait(retry)
-            else
-                local left = false
-                for _ = 1, 6 do
-                    if not alive or not Settings.hop then break end
+            notify("Hop", "Teleport " .. tostring(target):sub(1, 8) .. "...")
+
+            local left = false
+            if browser then
+                for _, mode in ipairs({ "teleport", "join", "joinGame" }) do
+                    pcall(function() browser:InvokeServer(mode, target) end)
+                    task.wait(0.55)
                     if tostring(game.JobId) ~= startJob then left = true break end
-                    if lastHop.failedAt >= lastHop.at then break end
-                    task.wait(0.5)
                 end
-                if left or tostring(game.JobId) ~= startJob then
-                    notify("Hop", "Servidor novo.")
-                    break
+            end
+            if not left and tostring(game.JobId) == startJob then
+                local ok = pcall(function()
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, target, lp)
+                end)
+                if not ok then
+                    hopBlacklist[target] = tick() + 600
+                    task.wait(retry)
+                    continue
                 end
-                hopBlacklist[target] = tick() + 600
+            end
+            for _ = 1, 10 do
+                if not alive or not Settings.hop or not Settings.autoKill then break end
+                if tostring(game.JobId) ~= startJob then left = true break end
+                if lastHop.failedAt >= lastHop.at then break end
                 task.wait(0.4)
             end
+            if left or tostring(game.JobId) ~= startJob then
+                notify("Hop", "Entrou em server novo.")
+                break
+            end
+            hopBlacklist[target] = tick() + 600
+            task.wait(0.3)
         end
         hopping = false
+        if tostring(game.JobId) == startJob then
+            notify("Hop", "Falhou neste ciclo.")
+        end
     end)
 end
 
