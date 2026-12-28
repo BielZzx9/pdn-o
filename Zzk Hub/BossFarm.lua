@@ -270,24 +270,47 @@ local function AttackAOE(range)
 end
 
 -- ─────────────────────────────────────────────
--- Boss detection (live only — no blind hunt)
+-- Boss detection — NightHub / BF style
+-- workspace.Enemies + ReplicatedStorage (boss replica when not streamed)
 -- ─────────────────────────────────────────────
-local function findLiveBoss(name)
-    local enemies = workspace:FindFirstChild("Enemies")
-    if not enemies then return nil end
-    local b = enemies:FindFirstChild(name)
-    if b then
-        local hum = b:FindFirstChildOfClass("Humanoid")
-        local hrp = b:FindFirstChild("HumanoidRootPart")
-        if hum and hrp and hum.Health > 0 then return b end
-    end
-    for _, m in ipairs(enemies:GetChildren()) do
-        if m.Name:lower():find(name:lower(), 1, true) then
-            local hum = m:FindFirstChildOfClass("Humanoid")
-            local hrp = m:FindFirstChild("HumanoidRootPart")
-            if hum and hrp and hum.Health > 0 then return m end
+local function isAliveMob(m)
+    if not m or not m.Parent then return false end
+    local hum = m:FindFirstChildOfClass("Humanoid")
+    local hrp = m:FindFirstChild("HumanoidRootPart")
+    return hum ~= nil and hrp ~= nil and hum.Health > 0
+end
+
+local function matchBossName(mobName, want)
+    if mobName == want then return true end
+    local a, b = mobName:lower(), want:lower()
+    if a:find(b, 1, true) then return true end
+    -- NightHub sometimes keeps "Name [Lv. xx]" / "Name (Spawned)"
+    local clean = mobName:gsub("%s*%[.-%]%s*", ""):gsub("%s*%(Spawned%)%s*", ""):gsub("%s*%p?Lv%.?%s*%d+%p?", "")
+    return clean == want or clean:lower() == b
+end
+
+local function scanContainer(container, name)
+    if not container then return nil end
+    local direct = container:FindFirstChild(name)
+    if isAliveMob(direct) then return direct end
+    for _, m in ipairs(container:GetChildren()) do
+        if matchBossName(m.Name, name) and isAliveMob(m) then
+            return m
         end
     end
+    return nil
+end
+
+-- true when the boss exists as a live model anywhere the client can see it
+local function findLiveBoss(name)
+    local hit = scanContainer(workspace:FindFirstChild("Enemies"), name)
+    if hit then return hit end
+    -- BF: world bosses often live under ReplicatedStorage until near; still replicated with Humanoid
+    hit = scanContainer(RS, name)
+    if hit then return hit end
+    -- rare: top-level workspace model
+    hit = scanContainer(workspace, name)
+    if hit and hit:FindFirstChildOfClass("Humanoid") then return hit end
     return nil
 end
 
@@ -299,9 +322,10 @@ local function getSpawnPosition(name)
     local wo = workspace:FindFirstChild("_WorldOrigin")
     local spawns = wo and wo:FindFirstChild("EnemySpawns")
     if spawns then
-        local prefix = name .. " ["
         for _, p in ipairs(spawns:GetChildren()) do
-            if p.Name:sub(1, #prefix) == prefix or p.Name == name then
+            local n = p.Name
+            local clean = n:gsub("%s*%[.-%]%s*", ""):gsub("%s*%p?Lv%.?%s*%d+%p?", "")
+            if n == name or clean == name or n:sub(1, #name + 2) == (name .. " [") then
                 if p:IsA("BasePart") then return p.Position end
                 local ok, piv = pcall(function() return p:GetPivot().Position end)
                 if ok then return piv end
@@ -311,29 +335,234 @@ local function getSpawnPosition(name)
     return BOSS_POS[name]
 end
 
+-- ─────────────────────────────────────────────
+-- Hop — portado do ObsFarm (ServerBrowser + API + blacklist)
+-- ─────────────────────────────────────────────
+local GuiService = game:GetService("GuiService")
+local JOBFILE = FOLDER .. "/BossFarm_Jobs_" .. (lp.Name or "x") .. ".json"
+local hopBlacklist = {} -- jobId -> expire tick
+local lastHop = { target = nil, at = 0, failedAt = 0 }
 local hopping = false
-local function HopServer()
-    if hopping then return end
-    hopping = true
-    notify("Hop", "Procurando servidor...")
-    task.spawn(function()
-        local placeId = game.PlaceId
-        local ok, servers = pcall(function()
-            return HttpService:JSONDecode(game:HttpGet(
-                ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(placeId)
-            ))
-        end)
-        if ok and servers and servers.data then
-            for _, s in ipairs(servers.data) do
-                if s.playing and s.maxPlayers and s.playing < s.maxPlayers and s.id ~= game.JobId then
-                    local tOk = pcall(function()
-                        TeleportService:TeleportToPlaceInstance(placeId, s.id, lp)
-                    end)
-                    if tOk then task.wait(2) end
+
+local function loadVisited()
+    local ok, data = pcall(function() return HttpService:JSONDecode(readfile(JOBFILE)) end)
+    if ok and type(data) == "table" then return data end
+    return {}
+end
+
+local function saveVisited(visited)
+    pcall(function()
+        if not isfolder(FOLDER) then makefolder(FOLDER) end
+        writefile(JOBFILE, HttpService:JSONEncode(visited))
+    end)
+end
+
+local function httpGetBody(url)
+    local body
+    local function try(fn)
+        local ok, res = pcall(fn)
+        if ok and type(res) == "string" and #res > 10 then body = res return true end
+        if ok and type(res) == "table" then
+            local b = res.Body or res.body or res.Data
+            if type(b) == "string" and #b > 10 then body = b return true end
+        end
+        return false
+    end
+    if try(function() return game:HttpGet(url) end) then return body end
+    if try(function() return game:HttpGetAsync(url) end) then return body end
+    local req = (syn and syn.request) or (http and http.request) or (fluxus and fluxus.request) or request or http_request
+    if type(req) == "function" then
+        try(function() return req({ Url = url, Method = "GET" }) end)
+    end
+    return body
+end
+
+local function pushCandidate(list, seen, id, visited)
+    id = tostring(id or "")
+    if id == "" or id == tostring(game.JobId) or visited[id] or seen[id] then return end
+    if hopBlacklist[id] and hopBlacklist[id] > tick() then return end
+    seen[id] = true
+    table.insert(list, id)
+end
+
+local function serverHasRoom(info)
+    if type(info) ~= "table" or type(info.Count) ~= "number" then return true end
+    return info.Count <= (Players.MaxPlayers or 12) - 2
+end
+
+local function collectFromBrowser(visited, limit)
+    limit = limit or 50
+    local browser = RS:FindFirstChild("__ServerBrowser")
+        or (RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("__ServerBrowser"))
+    if not browser then return {} end
+    local candidates, seen = {}, {}
+    local function ingest(list)
+        if type(list) ~= "table" then return 0 end
+        local n = 0
+        for jobId, info in pairs(list) do
+            n += 1
+            if not serverHasRoom(info) then
+                -- skip full
+            elseif type(jobId) == "number" and type(info) == "table" and info.id then
+                pushCandidate(candidates, seen, info.id, visited)
+            elseif type(info) == "table" and (info.id or info.jobId or info.JobId) then
+                pushCandidate(candidates, seen, info.id or info.jobId or info.JobId, visited)
+            elseif type(jobId) == "string" then
+                pushCandidate(candidates, seen, jobId, visited)
+            elseif type(info) == "string" then
+                pushCandidate(candidates, seen, info, visited)
+            end
+            if #candidates >= limit then return n end
+        end
+        return n
+    end
+    -- full list call (post-update shape)
+    for _, key in ipairs({ "list", "Get", "get", 1 }) do
+        local ok, list = pcall(function() return browser:InvokeServer(key) end)
+        if ok and type(list) == "table" then
+            ingest(list)
+            if #candidates > 0 then return candidates end
+        end
+    end
+    for page = 1, 30 do
+        local ok, list = pcall(function() return browser:InvokeServer(page) end)
+        if not ok or type(list) ~= "table" then break end
+        local pageCount = ingest(list)
+        if #candidates >= limit or pageCount == 0 then break end
+        task.wait(0.05)
+    end
+    return candidates
+end
+
+local function collectFromPublicApi(visited, limit)
+    limit = limit or 50
+    local candidates, seen = {}, {}
+    local placeId = game.PlaceId
+    for _, sort in ipairs({ "Asc", "Desc" }) do
+        local cursor = nil
+        for _ = 1, 5 do
+            local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100"):format(placeId, sort)
+            if cursor and cursor ~= "" and cursor ~= "null" then
+                url = url .. "&cursor=" .. HttpService:UrlEncode(tostring(cursor))
+            end
+            local body = httpGetBody(url)
+            if not body then break end
+            local okJson, data = pcall(function() return HttpService:JSONDecode(body) end)
+            if not okJson or type(data) ~= "table" or type(data.data) ~= "table" then break end
+            for _, server in ipairs(data.data) do
+                local id = server and server.id and tostring(server.id)
+                if id then
+                    local playing = tonumber(server.playing) or 0
+                    local maxPlayers = tonumber(server.maxPlayers) or 12
+                    if playing < maxPlayers - 1 then
+                        pushCandidate(candidates, seen, id, visited)
+                    end
                 end
+                if #candidates >= limit then return candidates end
+            end
+            cursor = data.nextPageCursor
+            if not cursor or cursor == "" or cursor == "null" then break end
+            task.wait(0.15)
+        end
+        if #candidates >= limit then break end
+    end
+    return candidates
+end
+
+local function pickServer(visited)
+    for id, untilT in pairs(hopBlacklist) do
+        if type(untilT) == "number" and untilT <= tick() then hopBlacklist[id] = nil end
+    end
+    local candidates = collectFromBrowser(visited, 50)
+    if #candidates == 0 then candidates = collectFromPublicApi(visited, 50) end
+    if #candidates == 0 then
+        candidates = collectFromBrowser({}, 50)
+        if #candidates == 0 then candidates = collectFromPublicApi({}, 50) end
+    end
+    if #candidates == 0 then return nil end
+    return candidates[math.random(1, #candidates)]
+end
+
+pcall(function()
+    GuiService.ErrorMessageChanged:Connect(function()
+        local msg = GuiService:GetErrorMessage()
+        if msg and msg ~= "" and lastHop.target and tick() - lastHop.at < 30 then
+            hopBlacklist[lastHop.target] = tick() + 600
+            lastHop.failedAt = tick()
+        end
+    end)
+end)
+pcall(function()
+    TeleportService.TeleportInitFailed:Connect(function(_, _, _)
+        if lastHop.target and tick() - lastHop.at < 30 then
+            hopBlacklist[lastHop.target] = tick() + 600
+            lastHop.failedAt = tick()
+        end
+    end)
+end)
+
+local function HopServer(delaySec)
+    if hopping then return end
+    if not Settings.hop then return end
+    hopping = true
+    local retry = delaySec or 2
+    task.spawn(function()
+        notify("Hop", "Procurando servidor...")
+        local startJob = tostring(game.JobId)
+        local visited = loadVisited()
+        for tries = 1, 12 do
+            if not alive or not Settings.hop then break end
+            local target = pickServer(visited)
+            if not target then
+                if tries % 3 == 0 then
+                    saveVisited({})
+                    visited = {}
+                end
+                -- last resort: rejoin same / random teleport
+                pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
+                task.wait(retry + 1)
+                continue
+            end
+            if hopBlacklist[target] and hopBlacklist[target] > tick() then
+                visited[target] = true
+                saveVisited(visited)
+                continue
+            end
+            visited[target] = true
+            saveVisited(visited)
+            lastHop.target, lastHop.at = target, tick()
+            statusText = "Hop..."
+            local browser = RS:FindFirstChild("__ServerBrowser")
+                or (RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("__ServerBrowser"))
+            local ok = pcall(function()
+                if browser then
+                    pcall(function() browser:InvokeServer("teleport", target) end)
+                    pcall(function() browser:InvokeServer("join", target) end)
+                    task.wait(1)
+                end
+                if tostring(game.JobId) == startJob then
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, target, lp)
+                end
+            end)
+            if not ok then
+                hopBlacklist[target] = tick() + 600
+                task.wait(retry)
+            else
+                local left = false
+                for _ = 1, 6 do
+                    if not alive or not Settings.hop then break end
+                    if tostring(game.JobId) ~= startJob then left = true break end
+                    if lastHop.failedAt >= lastHop.at then break end
+                    task.wait(0.5)
+                end
+                if left or tostring(game.JobId) ~= startJob then
+                    notify("Hop", "Servidor novo.")
+                    break
+                end
+                hopBlacklist[target] = tick() + 600
+                task.wait(0.4)
             end
         end
-        pcall(function() TeleportService:Teleport(placeId, lp) end)
         hopping = false
     end)
 end
