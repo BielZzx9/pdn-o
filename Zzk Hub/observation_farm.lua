@@ -1,4 +1,5 @@
 local env = getgenv()
+local OBS_DEBUG = false -- true = [ObsFarm] no console
 -- OBSFARM_UI_VERSION = "neko-v2.2-motion"
 -- OBSFARM_UI_VERSION = "neko-v2.1-fix-destroying"
 if env.ObsFarm and env.ObsFarm.Cleanup then pcall(env.ObsFarm.Cleanup) end
@@ -618,7 +619,7 @@ local function runClick(callback)
     local ok, err = pcall(callback)
     if not ok and (err ~= clickState.lastErr or os.clock() - clickState.lastWarn >= 15) then
         clickState.lastErr, clickState.lastWarn = err, os.clock()
-        warn("[ObsFarm] click: " .. tostring(err))
+        if OBS_DEBUG then warn("[ObsFarm] click: " .. tostring(err)) end
     end
 end
 
@@ -683,15 +684,20 @@ local function obsLog(msg, alsoStatus)
     while #logBuf > 250 do
         table.remove(logBuf, 1)
     end
-    pcall(function()
-        if not isfolder(FOLDER) then makefolder(FOLDER) end
-        writefile(LOGFILE, table.concat(logBuf, "\n") .. "\n")
-    end)
-    pcall(function()
-        warn("[ObsFarm] " .. tostring(msg))
-    end)
+    if not obsLog._lastWrite or (tick() - obsLog._lastWrite) > 2 then
+        obsLog._lastWrite = tick()
+        pcall(function()
+            if not isfolder(FOLDER) then makefolder(FOLDER) end
+            writefile(LOGFILE, table.concat(logBuf, "\n") .. "\n")
+        end)
+    end
+    if OBS_DEBUG then
+        pcall(function()
+            warn("[ObsFarm] " .. tostring(msg))
+        end)
+    end
     if alsoStatus then
-        statusWithKen(tostring(msg))
+        pcall(statusWithKen, tostring(msg))
     end
 end
 
@@ -2425,7 +2431,7 @@ do
         end
     end
     if not gui then
-        warn("[ObsFarm] Neko V2-2 UI falhou ao criar ScreenGui")
+        if OBS_DEBUG then warn("[ObsFarm] Neko V2-2 UI falhou ao criar ScreenGui") end
         return
     end
 end
@@ -3284,7 +3290,7 @@ if MASCOT_IMAGE == "" then
         fallback.Visible=false
     end)
     if not ok or not sprite then
-        warn("Neko UI: arte vetorial ativa. Para usar a ilustração, importe o PNG no Studio e configure MASCOT_IMAGE.")
+        if OBS_DEBUG then warn("Neko UI: arte vetorial ativa.") end
     end
 end
 
@@ -3452,7 +3458,7 @@ end
 do
     local okUI, errUI = pcall(buildNekoUI)
     if not okUI then
-        warn("[ObsFarm] UI build failed: " .. tostring(errUI))
+        if OBS_DEBUG then warn("[ObsFarm] UI build failed: " .. tostring(errUI)) end
     end
 end
 
