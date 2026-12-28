@@ -678,14 +678,15 @@ local JOBFILE = FOLDER .. "/Jobid_" .. (lp and lp.Name or "unknown") .. ".json"
 local LOGFILE = FOLDER .. "/ObsLog_" .. (lp and lp.Name or "unknown") .. ".txt"
 local logBuf = {}
 
+local obsLogLastWrite = 0
 local function obsLog(msg, alsoStatus)
     local line = string.format("[%s] %s", os.date("%H:%M:%S"), tostring(msg))
     table.insert(logBuf, line)
     while #logBuf > 250 do
         table.remove(logBuf, 1)
     end
-    if not obsLog._lastWrite or (tick() - obsLog._lastWrite) > 2 then
-        obsLog._lastWrite = tick()
+    if (tick() - obsLogLastWrite) > 2 then
+        obsLogLastWrite = tick()
         pcall(function()
             if not isfolder(FOLDER) then makefolder(FOLDER) end
             writefile(LOGFILE, table.concat(logBuf, "\n") .. "\n")
