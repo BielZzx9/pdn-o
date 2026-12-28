@@ -1664,7 +1664,48 @@ local function ObservationV2()
         return
     end
 
-    -- força Sea 3 (TravelZou) se não estiver no mar certo
+    local ken = pollKenStatus(true) or 0
+    updateKenLabel()
+
+    -- abaixo de 5k: NÃO faz citizen / NPC / frutas — só treina desvios
+    if ken < 5000 then
+        if getCurrentSea() ~= "Sea3" then
+            setStatus(string.format("V2: 5k necessário (%d/5000) — indo Sea 3 treinar", ken))
+            if not goSea("Sea3") then
+                setStatus("V2: falha Sea 3, retry")
+                task.wait(3)
+            end
+            return
+        end
+        local spot = KEN_SPOTS.Sea3
+        local mob = DetectMob(spot.Mob)
+        if not mob then
+            toTarget(CFrame.new(spot.Position + Vector3.new(0, 40, 0)))
+            task.wait(1)
+            mob = DetectMob(spot.Mob)
+        end
+        if mob and IsMobAlive(mob) then
+            if not blurOn() then
+                setStatus(string.format("V2: ligando obs (%d/5000)", ken))
+                pressKey("E")
+                task.wait(0.2)
+                toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 50))
+                task.wait(2)
+            else
+                setStatus(string.format("V2: farmando desvios (%d/5000)", ken))
+                equipSelected()
+                toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3))
+                ClickM1(mob)
+                task.wait(0.1)
+            end
+        else
+            setStatus(string.format("V2: esperando mob (%d/5000)", ken))
+            task.wait(1.5)
+        end
+        return
+    end
+
+    -- a partir daqui: 5k+ — missão V2 de verdade
     if getCurrentSea() ~= "Sea3" then
         setStatus("Observation V2: indo ao Sea 3...")
         if not goSea("Sea3") then
@@ -1676,7 +1717,7 @@ local function ObservationV2()
         return
     end
 
-    -- 1) Musketeer Hat / Citizen quest (obrigatório pro V2)
+    -- Musketeer Hat / Citizen quest (só com 5k)
     if not hasMusketeerReady() then
         doCitizenQuest()
         return
@@ -1684,35 +1725,6 @@ local function ObservationV2()
 
     local missing = kenV2Missing()
     if missing then
-        -- ainda sem 5k: treina no Marine Commodore (Sea3)
-        local ken = pollKenStatus(true) or 0
-        if ken < 5000 then
-            local spot = KEN_SPOTS.Sea3
-            local mob = DetectMob(spot.Mob)
-            if not mob then
-                toTarget(CFrame.new(spot.Position + Vector3.new(0, 40, 0)))
-                task.wait(1)
-                mob = DetectMob(spot.Mob)
-            end
-            if mob and IsMobAlive(mob) then
-                if not blurOn() then
-                    setStatus("V2 prep: ligando obs (" .. ken .. "/5000)")
-                    pressKey("E")
-                    task.wait(0.2)
-                    toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 50))
-                    task.wait(2)
-                else
-                    setStatus("V2 prep: treinando " .. spot.Mob .. " (" .. ken .. "/5000)")
-                    toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3))
-                    task.wait(0.1)
-                end
-            else
-                setStatus("V2 prep: faltando " .. missing)
-                task.wait(2)
-            end
-            return
-        end
-        -- 5k ok mas ainda falta algo (ex: Beli)
         setStatus("Observation V2: precisa " .. missing)
         task.wait(2)
         return
