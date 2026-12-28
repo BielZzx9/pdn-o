@@ -215,12 +215,14 @@ local function switchToV2AtCap()
         saveSettings()
         obsLog("Ken 5k → desligou Farm/Hop, ligando V2", true)
     end
-    if not Settings.v2 then
-        Settings.v2 = true
-        saveSettings()
-        -- setFarm pode não existir ainda no parse; runners liga no fim
-        if type(setFarm) == "function" then
-            setFarm("v2", true)
+    -- só liga V2 automaticamente se o farm de observação estava ativo (cap 5k)
+    if Settings.farm or Settings.hop then
+        if not Settings.v2 then
+            Settings.v2 = true
+            saveSettings()
+            if type(setFarm) == "function" then
+                setFarm("v2", true)
+            end
         end
     end
     return true
@@ -675,10 +677,28 @@ end
 -- ===================== trocar de servidor =====================
 -- Jobid por conta (3 contas no mesmo executor não se bloqueiam)
 local JOBFILE = FOLDER .. "/Jobid_" .. (lp and lp.Name or "unknown") .. ".json"
+local LOGFILE = FOLDER .. "/ObsLog_" .. (lp and lp.Name or "unknown") .. ".txt"
+local logBuf = {}
 
 local function obsLog(msg, alsoStatus)
-    -- log desligado; só status na GUI quando pedido
-    if alsoStatus and type(statusWithKen) == "function" then
+    local line = string.format("[%s] %s", os.date("%H:%M:%S"), tostring(msg))
+    table.insert(logBuf, line)
+    while #logBuf > 250 do
+        table.remove(logBuf, 1)
+    end
+    if not obsLog._lastWrite or (tick() - obsLog._lastWrite) > 2 then
+        obsLog._lastWrite = tick()
+        pcall(function()
+            if not isfolder(FOLDER) then makefolder(FOLDER) end
+            writefile(LOGFILE, table.concat(logBuf, "\n") .. "\n")
+        end)
+    end
+    if OBS_DEBUG then
+        pcall(function()
+            warn("[ObsFarm] " .. tostring(msg))
+        end)
+    end
+    if alsoStatus then
         pcall(statusWithKen, tostring(msg))
     end
 end
@@ -1508,6 +1528,14 @@ end
 
 -- Auto Musketeer Hat (Citizen quest Sea 3) — portado do Night Hub
 local function doCitizenQuest()
+    if not Settings.v2 then
+        return false
+    end
+    local kenNow = pollKenStatus(false) or kenState.value or 0
+    if kenNow < 5000 then
+        setStatus(string.format("Citizen bloqueado: precisa 5k (%d/5000)", kenNow))
+        return false
+    end
     local level = 0
     pcall(function() level = tonumber(lp.Data.Level.Value) or 0 end)
     if level < 1800 then
@@ -1657,13 +1685,56 @@ local function kenV2Missing()
 end
 
 local function ObservationV2()
+    if not Settings.v2 then
+        return
+    end
     if hasInstinctV2() then
         markV2Done("Observation V2: já possui — auto V2 off")
         task.wait(2)
         return
     end
 
-    -- força Sea 3 (TravelZou) se não estiver no mar certo
+    local ken = pollKenStatus(true) or 0
+    updateKenLabel()
+
+    -- ABAIXO de 5k: só treina desvios. NUNCA citizen / fruta / Hungry Man
+    if ken < 5000 then
+        if getCurrentSea() ~= "Sea3" then
+            setStatus(string.format("V2: precisa 5k (%d/5000) — Sea 3", ken))
+            if not goSea("Sea3") then
+                task.wait(3)
+            end
+            return
+        end
+        local spot = KEN_SPOTS.Sea3
+        local mob = DetectMob(spot.Mob)
+        if not mob then
+            toTarget(CFrame.new(spot.Position + Vector3.new(0, 40, 0)))
+            task.wait(1)
+            mob = DetectMob(spot.Mob)
+        end
+        if mob and IsMobAlive(mob) then
+            if not blurOn() then
+                setStatus(string.format("V2: ligando obs (%d/5000)", ken))
+                pressKey("E")
+                task.wait(0.2)
+                toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 50))
+                task.wait(2)
+            else
+                setStatus(string.format("V2: farmando desvios (%d/5000)", ken))
+                if type(equipSelected) == "function" then equipSelected() end
+                toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3))
+                if type(ClickM1) == "function" then ClickM1(mob) end
+                task.wait(0.1)
+            end
+        else
+            setStatus(string.format("V2: aguardando mob (%d/5000)", ken))
+            task.wait(1.5)
+        end
+        return
+    end
+
+    -- 5k+ only from here
     if getCurrentSea() ~= "Sea3" then
         setStatus("Observation V2: indo ao Sea 3...")
         if not goSea("Sea3") then
@@ -1675,7 +1746,6 @@ local function ObservationV2()
         return
     end
 
-    -- 1) Musketeer Hat / Citizen quest (obrigatório pro V2)
     if not hasMusketeerReady() then
         doCitizenQuest()
         return
@@ -1683,35 +1753,6 @@ local function ObservationV2()
 
     local missing = kenV2Missing()
     if missing then
-        -- ainda sem 5k: treina no Marine Commodore (Sea3)
-        local ken = pollKenStatus(true) or 0
-        if ken < 5000 then
-            local spot = KEN_SPOTS.Sea3
-            local mob = DetectMob(spot.Mob)
-            if not mob then
-                toTarget(CFrame.new(spot.Position + Vector3.new(0, 40, 0)))
-                task.wait(1)
-                mob = DetectMob(spot.Mob)
-            end
-            if mob and IsMobAlive(mob) then
-                if not blurOn() then
-                    setStatus("V2 prep: ligando obs (" .. ken .. "/5000)")
-                    pressKey("E")
-                    task.wait(0.2)
-                    toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 50))
-                    task.wait(2)
-                else
-                    setStatus("V2 prep: treinando " .. spot.Mob .. " (" .. ken .. "/5000)")
-                    toTarget(mob.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3))
-                    task.wait(0.1)
-                end
-            else
-                setStatus("V2 prep: faltando " .. missing)
-                task.wait(2)
-            end
-            return
-        end
-        -- 5k ok mas ainda falta algo (ex: Beli)
         setStatus("Observation V2: precisa " .. missing)
         task.wait(2)
         return
@@ -1815,7 +1856,18 @@ local function setFarm(key, on)
     Settings[key] = on
     saveSettings()
     if type(syncClock) == "function" then pcall(syncClock) end
-    runId[key] += 1
+    runId[key] = (runId[key] or 0) + 1
+    if not on then
+        if type(mover) == "table" then
+            mover.goal = nil
+            mover.active = false
+        end
+        if key == "v2" then
+            setStatus("Auto V2 off")
+        elseif key == "farm" then
+            setStatus("Farm Observation off")
+        end
+    end
     if on then
         local id = runId[key]
         task.spawn(function()
