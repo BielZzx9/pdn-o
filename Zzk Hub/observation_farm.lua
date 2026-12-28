@@ -1188,13 +1188,20 @@ local invCache = { at = 0, items = {} }
 
 local function requireModule(mod)
     if not mod then return nil end
-    local ok, r = pcall(require, mod)
+    local req = rawget(_G, "require") or require
+    if type(req) ~= "function" then
+        pcall(function()
+            if getrenv then req = getrenv().require end
+        end)
+    end
+    if type(req) ~= "function" then return nil end
+    local ok, r = pcall(req, mod)
     if ok then return r end
     if type(setthreadidentity) == "function" and type(getthreadidentity) == "function" then
         local id = getthreadidentity()
-        setthreadidentity(2)
-        ok, r = pcall(require, mod)
-        setthreadidentity(id)
+        pcall(setthreadidentity, 2)
+        ok, r = pcall(req, mod)
+        pcall(setthreadidentity, id)
         if ok then return r end
     end
     return nil
@@ -1214,29 +1221,30 @@ local function getInventory(force)
         if type(owned) ~= "table" then return out end
         for _, entry in pairs(owned) do
             local itemId = type(entry) == "table" and entry.ItemId or entry
-            if itemId == nil then continue end
-            local info = nil
-            pcall(function()
-                if type(cfg.tryGet) == "function" then
-                    info = cfg.tryGet(itemId)
-                end
-            end)
-            if not info then
+            if itemId ~= nil then
+                local info = nil
                 pcall(function()
-                    if type(cfg.match) == "function" then
-                        local m = cfg.match(itemId)
-                        if m and type(m.unwrap) == "function" then
-                            info = m:unwrap()
-                        elseif type(m) == "table" then
-                            info = m
-                        end
+                    if type(cfg.tryGet) == "function" then
+                        info = cfg.tryGet(itemId)
                     end
                 end)
-            end
-            local index = info and info.Index
-            local key = index and index.StorageKey
-            if type(key) == "string" and key ~= "" then
-                out[key] = { Name = key, ItemId = itemId, Count = 1 }
+                if not info then
+                    pcall(function()
+                        if type(cfg.match) == "function" then
+                            local m = cfg.match(itemId)
+                            if m and type(m.unwrap) == "function" then
+                                info = m:unwrap()
+                            elseif type(m) == "table" then
+                                info = m
+                            end
+                        end
+                    end)
+                end
+                local index = info and info.Index
+                local key = index and index.StorageKey
+                if type(key) == "string" and key ~= "" then
+                    out[key] = { Name = key, ItemId = itemId, Count = 1 }
+                end
             end
         end
         return out
@@ -1272,16 +1280,16 @@ local function hasInstinctV2()
     return false
 end
 
-local local function markV2Done(reason)
+local function markV2Done(reason)
     kenState.v2Done = true
-    invCache.at = 0
+    if invCache then invCache.at = 0 end
     if Settings.v2 then
         Settings.v2 = false
-        saveSettings()
+        pcall(saveSettings)
     end
-    pcall(updateKenLabel)
-    if reason then
-        setStatus(reason)
+    if type(updateKenLabel) == "function" then pcall(updateKenLabel) end
+    if reason and type(setStatus) == "function" then
+        pcall(setStatus, reason)
     end
 end
 
