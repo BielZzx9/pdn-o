@@ -675,29 +675,10 @@ end
 -- ===================== trocar de servidor =====================
 -- Jobid por conta (3 contas no mesmo executor não se bloqueiam)
 local JOBFILE = FOLDER .. "/Jobid_" .. (lp and lp.Name or "unknown") .. ".json"
-local LOGFILE = FOLDER .. "/ObsLog_" .. (lp and lp.Name or "unknown") .. ".txt"
-local logBuf = {}
 
-local obsLogLastWrite = 0
 local function obsLog(msg, alsoStatus)
-    local line = string.format("[%s] %s", os.date("%H:%M:%S"), tostring(msg))
-    table.insert(logBuf, line)
-    while #logBuf > 250 do
-        table.remove(logBuf, 1)
-    end
-    if (tick() - obsLogLastWrite) > 2 then
-        obsLogLastWrite = tick()
-        pcall(function()
-            if not isfolder(FOLDER) then makefolder(FOLDER) end
-            writefile(LOGFILE, table.concat(logBuf, "\n") .. "\n")
-        end)
-    end
-    if OBS_DEBUG then
-        pcall(function()
-            warn("[ObsFarm] " .. tostring(msg))
-        end)
-    end
-    if alsoStatus then
+    -- log desligado; só status na GUI quando pedido
+    if alsoStatus and type(statusWithKen) == "function" then
         pcall(statusWithKen, tostring(msg))
     end
 end
