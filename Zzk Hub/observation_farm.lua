@@ -677,28 +677,9 @@ end
 -- ===================== trocar de servidor =====================
 -- Jobid por conta (3 contas no mesmo executor não se bloqueiam)
 local JOBFILE = FOLDER .. "/Jobid_" .. (lp and lp.Name or "unknown") .. ".json"
-local LOGFILE = FOLDER .. "/ObsLog_" .. (lp and lp.Name or "unknown") .. ".txt"
-local logBuf = {}
 
 local function obsLog(msg, alsoStatus)
-    local line = string.format("[%s] %s", os.date("%H:%M:%S"), tostring(msg))
-    table.insert(logBuf, line)
-    while #logBuf > 250 do
-        table.remove(logBuf, 1)
-    end
-    if not obsLog._lastWrite or (tick() - obsLog._lastWrite) > 2 then
-        obsLog._lastWrite = tick()
-        pcall(function()
-            if not isfolder(FOLDER) then makefolder(FOLDER) end
-            writefile(LOGFILE, table.concat(logBuf, "\n") .. "\n")
-        end)
-    end
-    if OBS_DEBUG then
-        pcall(function()
-            warn("[ObsFarm] " .. tostring(msg))
-        end)
-    end
-    if alsoStatus then
+    if alsoStatus and type(statusWithKen) == "function" then
         pcall(statusWithKen, tostring(msg))
     end
 end
@@ -1697,7 +1678,7 @@ local function ObservationV2()
     local ken = pollKenStatus(true) or 0
     updateKenLabel()
 
-    -- sem 5k: BLOCK total — não anda, não luta, não quest
+    -- sem 5k: BLOCK total
     if ken < 5000 then
         if type(mover) == "table" then
             mover.goal = nil
@@ -1708,7 +1689,6 @@ local function ObservationV2()
         return
     end
 
-    -- 5k+ only from here
     if getCurrentSea() ~= "Sea3" then
         setStatus("Observation V2: indo ao Sea 3...")
         if not goSea("Sea3") then
@@ -1826,18 +1806,6 @@ local function setFarm(key, on)
         Settings.v2 = false
         saveSettings()
         return
-    end
-    if key == "v2" and on then
-        local kenOn = 0
-        if type(pollKenStatus) == "function" then
-            kenOn = pollKenStatus(true) or 0
-        else
-            kenOn = kenState.value or 0
-        end
-        if kenOn < 5000 then
-            -- toggle fica ON mas não age até 5k
-            setStatus(string.format("V2 bloqueado: precisa 5k (%d/5000)", kenOn))
-        end
     end
     Settings[key] = on
     saveSettings()
