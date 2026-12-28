@@ -1184,59 +1184,102 @@ local function goSea(targetSea)
     return getCurrentSea() == targetSea
 end
 
-local function hasItem(name)
-    return DetectItemPlr(name) ~= nil
+local invCache = { at = 0, items = {} }
+
+local function requireModule(mod)
+    if not mod then return nil end
+    local ok, r = pcall(require, mod)
+    if ok then return r end
+    if type(setthreadidentity) == "function" and type(getthreadidentity) == "function" then
+        local id = getthreadidentity()
+        setthreadidentity(2)
+        ok, r = pcall(require, mod)
+        setthreadidentity(id)
+        if ok then return r end
+    end
+    return nil
 end
 
--- Instinct V2 / Instinto V2: tool no personagem OU entrada no inventário do servidor
+-- Night Hub: ReadItems via ItemReplicationService KEYS.IS_OWNED + ItemConfig StorageKey
+local function getInventory(force)
+    if not force and (tick() - invCache.at) < 5 and next(invCache.items) ~= nil then
+        return invCache.items
+    end
+    local ok, items = pcall(function()
+        local irs = requireModule(RS:FindFirstChild("ItemReplicationService") or RS:WaitForChild("ItemReplicationService", 3))
+        local cfg = requireModule(RS:FindFirstChild("ItemConfig") or RS:WaitForChild("ItemConfig", 3))
+        local out = {}
+        if not irs or not cfg or not irs.KEYS then return out end
+        local owned = irs:GetItems(irs.KEYS.IS_OWNED)
+        if type(owned) ~= "table" then return out end
+        for _, entry in pairs(owned) do
+            local itemId = type(entry) == "table" and entry.ItemId or entry
+            if itemId == nil then continue end
+            local info = nil
+            pcall(function()
+                if type(cfg.tryGet) == "function" then
+                    info = cfg.tryGet(itemId)
+                end
+            end)
+            if not info then
+                pcall(function()
+                    if type(cfg.match) == "function" then
+                        local m = cfg.match(itemId)
+                        if m and type(m.unwrap) == "function" then
+                            info = m:unwrap()
+                        elseif type(m) == "table" then
+                            info = m
+                        end
+                    end
+                end)
+            end
+            local index = info and info.Index
+            local key = index and index.StorageKey
+            if type(key) == "string" and key ~= "" then
+                out[key] = { Name = key, ItemId = itemId, Count = 1 }
+            end
+        end
+        return out
+    end)
+    if ok and type(items) == "table" then
+        invCache.items = items
+        invCache.at = tick()
+        return invCache.items
+    end
+    return invCache.items
+end
+
+-- Night Hub HasItem: FindTool OR GetInventory()[name]
+local function hasItem(name)
+    if DetectItemPlr(name) ~= nil then
+        return true
+    end
+    local inv = getInventory()
+    return inv[name] ~= nil
+end
+
 local function hasInstinctV2()
     if kenState.v2Done then
         return true
     end
-    for _, n in ipairs({ "Instinct V2", "Instinto V2" }) do
-        if DetectItemPlr(n) then
-            return true
-        end
+    -- same key Night Hub uses
+    if hasItem("Instinct V2") then
+        return true
     end
-    -- varredura leve no inventário GUI (tiles, não o rótulo genérico do build menu)
-    local pg = lp:FindFirstChild("PlayerGui")
-    if pg then
-        local inv = pg:FindFirstChild("Inventory", true)
-        if inv then
-            for _, d in ipairs(inv:GetDescendants()) do
-                if d:IsA("TextLabel") then
-                    local t = tostring(d.Text or "")
-                    local low = string.lower(t)
-                    if (low == "instinct v2" or low == "instinto v2") and d:GetFullName():find("Tile", 1, true) then
-                        return true
-                    end
-                end
-            end
-        end
-    end
-    -- inventário via remote (quando o executor/jogo expõe)
-    for _, key in ipairs({ "getInventory", "GetInventory" }) do
-        local inv = invokeCommF(key)
-        if type(inv) == "table" then
-            for k, v in pairs(inv) do
-                local name = type(v) == "table" and tostring(v.Name or v.Id or k) or tostring(k)
-                local low = string.lower(name)
-                if (low:find("instinct", 1, true) or low:find("instinto", 1, true)) and low:find("v2", 1, true) then
-                    return true
-                end
-            end
-        end
+    if hasItem("Instinto V2") then
+        return true
     end
     return false
 end
 
-local function markV2Done(reason)
+local local function markV2Done(reason)
     kenState.v2Done = true
+    invCache.at = 0
     if Settings.v2 then
         Settings.v2 = false
         saveSettings()
     end
-    updateKenLabel()
+    pcall(updateKenLabel)
     if reason then
         setStatus(reason)
     end
