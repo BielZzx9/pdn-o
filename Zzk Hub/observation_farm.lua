@@ -193,6 +193,10 @@ local function switchToV2AtCap()
     if ken < 5000 or kenState.v2Done then
         return false
     end
+    if type(hasInstinctV2) == "function" and hasInstinctV2() then
+        kenState.v2Done = true
+        return false
+    end
     if Settings.farm or Settings.hop then
         Settings.farm = false
         Settings.hop = false
@@ -1184,6 +1188,60 @@ local function hasItem(name)
     return DetectItemPlr(name) ~= nil
 end
 
+-- Instinct V2 / Instinto V2: tool no personagem OU entrada no inventário do servidor
+local function hasInstinctV2()
+    if kenState.v2Done then
+        return true
+    end
+    for _, n in ipairs({ "Instinct V2", "Instinto V2" }) do
+        if DetectItemPlr(n) then
+            return true
+        end
+    end
+    -- varredura leve no inventário GUI (tiles, não o rótulo genérico do build menu)
+    local pg = lp:FindFirstChild("PlayerGui")
+    if pg then
+        local inv = pg:FindFirstChild("Inventory", true)
+        if inv then
+            for _, d in ipairs(inv:GetDescendants()) do
+                if d:IsA("TextLabel") then
+                    local t = tostring(d.Text or "")
+                    local low = string.lower(t)
+                    if (low == "instinct v2" or low == "instinto v2") and d:GetFullName():find("Tile", 1, true) then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    -- inventário via remote (quando o executor/jogo expõe)
+    for _, key in ipairs({ "getInventory", "GetInventory" }) do
+        local inv = invokeCommF(key)
+        if type(inv) == "table" then
+            for k, v in pairs(inv) do
+                local name = type(v) == "table" and tostring(v.Name or v.Id or k) or tostring(k)
+                local low = string.lower(name)
+                if (low:find("instinct", 1, true) or low:find("instinto", 1, true)) and low:find("v2", 1, true) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function markV2Done(reason)
+    kenState.v2Done = true
+    if Settings.v2 then
+        Settings.v2 = false
+        saveSettings()
+    end
+    updateKenLabel()
+    if reason then
+        setStatus(reason)
+    end
+end
+
 -- ===================== Farm Observation =====================
 
 local function blurOn()
@@ -1549,13 +1607,9 @@ local function kenV2Missing()
 end
 
 local function ObservationV2()
-    if kenState.v2Done or hasItem("Instinct V2") then
-        kenState.v2Done = true
-        updateKenLabel()
-        setStatus("Observation V2: já feito")
-        Settings.v2 = false
-        saveSettings()
-        task.wait(1)
+    if hasInstinctV2() then
+        markV2Done("Observation V2: já possui — auto V2 off")
+        task.wait(2)
         return
     end
 
@@ -1621,12 +1675,8 @@ local function ObservationV2()
         invokeCommF("KenTalk2", "Start")
         task.wait(0.4)
         local buy = invokeCommF("KenTalk2", "Buy")
-        if buy == 0 or hasItem("Instinct V2") then
-            kenState.v2Done = true
-            updateKenLabel()
-            setStatus("Observation V2: concluído!")
-            Settings.v2 = false
-            saveSettings()
+        if buy == 0 or hasInstinctV2() then
+            markV2Done("Observation V2: concluído!")
             return
         end
         task.wait(1)
@@ -1706,6 +1756,12 @@ task.spawn(function()
 end)
 
 local function setFarm(key, on)
+    if key == "v2" and on and type(hasInstinctV2) == "function" and hasInstinctV2() then
+        markV2Done("Observation V2: já possui — auto V2 off")
+        Settings.v2 = false
+        saveSettings()
+        return
+    end
     Settings[key] = on
     saveSettings()
     if type(syncClock) == "function" then pcall(syncClock) end
@@ -3344,5 +3400,12 @@ task.defer(function()
     end)
 end)
 if Settings.autoTeam then task.spawn(joinTeam) end
+task.defer(function()
+    pcall(function()
+        if hasInstinctV2() then
+            markV2Done("Observation V2: já possui — auto V2 off")
+        end
+    end)
+end)
 if Settings.v2 then setFarm("v2", true) end
 if Settings.farm then setFarm("farm", true) end
